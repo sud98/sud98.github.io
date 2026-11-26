@@ -22,7 +22,7 @@
     <h1>Colorazioni</h1>
 </header>
 <main class="page">
-    <p class="hint">Tocca una colorazione per selezionarla, poi «Cambia foto» per sostituire l'immagine. Tocca la descrizione per modificarla.</p>
+    <p class="hint">Tocca una colorazione per selezionarla, poi «Scarica foto» per salvarla sul telefono o «Cambia foto» per sostituirla. Tocca la descrizione per modificarla.</p>
     <div class="table-wrap">
         <table id="table_colori">
             <thead>
@@ -37,9 +37,10 @@
     </div>
 </main>
 <footer class="action-bar">
-    <div class="action-bar-inner">
-        <button class="btn btn-danger" onclick="eliminaColorazione()">Elimina</button>
+    <div class="action-bar-inner griglia">
+        <button class="btn btn-secondary" onclick="scaricaFotoSelezionata()">Scarica foto</button>
         <button class="btn btn-secondary" onclick="cambiaFotoSelezionata()">Cambia foto</button>
+        <button class="btn btn-danger" onclick="eliminaColorazione()">Elimina</button>
         <button class="btn btn-primary" onclick="aggiungiColorazione()">+ Aggiungi colore</button>
     </div>
 </footer>
@@ -94,6 +95,7 @@
             tr.onclick = () => {
                 selezionata = row;
                 evidenziaRiga(tr);
+                preparaFoto(row);
             };
 
             //const imgUrl = BASE_IMG_URL + row.id + ".png";
@@ -142,6 +144,65 @@
             return;
         }
         cambiaImmagine(selezionata.id);
+    }
+
+    // ---------- Scarica foto ----------
+    // Preparo la foto appena selezioni la riga: così al tocco di «Scarica foto»
+    // il telefono apre subito la condivisione (Safari la blocca se si aspetta troppo)
+    let fotoPronta = null;    // { id, file }
+
+    const suIPhone = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    async function preparaFoto(row) {
+        if (fotoPronta?.id === row.id) return fotoPronta.file;
+        fotoPronta = null;
+        const url = (row.percorsoimmagine || BASE_IMG_URL + row.id + ".png").split("?")[0];
+        try {
+            const res = await fetch(url, { mode: "cors", credentials: "omit" });
+            if (!res.ok) return null;
+            const blob = await res.blob();
+            const tipo = blob.type && blob.type.startsWith("image/") ? blob.type : "image/png";
+            const estensione = { "image/jpeg": "jpg", "image/webp": "webp", "image/heic": "heic" }[tipo] || "png";
+            const file = new File([blob], `${row.id}.${estensione}`, { type: tipo });
+            if (selezionata?.id === row.id) fotoPronta = { id: row.id, file };
+            return file;
+        } catch (e) {
+            console.warn("Foto non scaricata:", e);
+            return null;
+        }
+    }
+
+    async function scaricaFotoSelezionata() {
+        if (!selezionata) {
+            alert("Seleziona una colorazione");
+            return;
+        }
+        const file = fotoPronta?.id === selezionata.id ? fotoPronta.file : await preparaFoto(selezionata);
+        if (!file) {
+            alert("Non riesco a scaricare la foto. Controlla la connessione.");
+            return;
+        }
+
+        // iPhone: si apre la condivisione, da lì «Salva immagine» la mette nel rullino
+        if (suIPhone && navigator.canShare?.({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file] });
+                return;
+            } catch (e) {
+                if (e.name === "AbortError") return;     // hai chiuso la condivisione
+                console.warn("Condivisione non riuscita:", e);
+            }
+        }
+
+        // Android e computer: download normale (su Android finisce in Download e si vede in Galleria)
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
     }
 
     function aggiungiColorazione() {
