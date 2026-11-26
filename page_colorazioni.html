@@ -241,28 +241,26 @@
         const colorazione = colorazioniCache.find(c => c.id === id);
         if (!colorazione) return;
 
+        // Su iPhone il campo deve stare nella pagina, altrimenti a volte la foto scelta non arriva
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "image/*";
+        input.style.display = "none";
+        document.body.appendChild(input);
 
         input.onchange = async () => {
             const file = input.files[0];
+            input.remove();
             if (!file) return;
 
             if (!confirm("Vuoi sostituire l'immagine di " + id + "?")) return;
 
             // Percorso reale del file nel bucket
             const oldPath = `${id}.png`;
-
-            // Carico nuova immagine (upsert sovrascrive quella vecchia: se il caricamento
-            // non va a buon fine la foto vecchia resta al suo posto)
-            const { error: uploadError } = await db.storage
-                .from("Immagini")
-                .upload(oldPath, file, { upsert: true });
-
-            if (uploadError) {
-                alert("Errore caricando nuova immagine");
-                console.error(uploadError);
+            const errore = await sostituisciFile(oldPath, file, colorazione.percorsoimmagine);
+            if (errore) {
+                console.error(errore);
+                alert("Errore caricando nuova immagine: " + (errore.message || errore));
                 return;
             }
 
@@ -274,19 +272,51 @@
             const newURL = urlData.publicUrl;
 
             // Aggiorno DB
-            await db
+            const { error: dbError } = await db
                 .from("colorazioni")
                 .update({ percorsoimmagine: newURL })
                 .eq("id", id);
 
+            if (dbError) {
+                console.error(dbError);
+                alert("Foto caricata, ma errore aggiornando la colorazione: " + dbError.message);
+            }
+
             // Aggiorno cache e tabella
             colorazione.percorsoimmagine = newURL;
+            if (fotoPronta?.id === id) fotoPronta = null;
             await aggiornaFotoSalvata(newURL);
             alert("Foto sostituita.");
             loadColorazioni();
         };
 
         input.click();
+    }
+
+    // Provo prima a sovrascrivere. Se Supabase non lo permette faccio come la vecchia
+    // versione (elimino e ricarico), tenendo da parte la foto vecchia: se il caricamento
+    // nuovo fallisce la rimetto al suo posto. Restituisce l'errore, o null se è andata.
+    async function sostituisciFile(percorso, file, urlVecchia) {
+        const bucket = db.storage.from("Immagini");
+
+        const primo = await bucket.upload(percorso, file, { upsert: true });
+        if (!primo.error) return null;
+        console.warn("Sovrascrittura non permessa, elimino e ricarico:", primo.error);
+
+        let vecchia = null;
+        try {
+            const res = await fetch((urlVecchia || "").split("?")[0], { mode: "cors", credentials: "omit" });
+            if (res.ok) vecchia = await res.blob();
+        } catch (e) {}
+
+        const { error: removeError } = await bucket.remove([percorso]);
+        if (removeError) return removeError;
+
+        const secondo = await bucket.upload(percorso, file);
+        if (!secondo.error) return null;
+
+        if (vecchia) await bucket.upload(percorso, vecchia, { contentType: vecchia.type || "image/png" });
+        return secondo.error;
     }
 
 
