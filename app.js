@@ -16,17 +16,29 @@ if ("serviceWorker" in navigator) {
 }
 
 // Dopo aver caricato o sostituito una foto: scarico subito la versione nuova
-// e la metto al posto di quella salvata sul telefono
-async function aggiornaFotoSalvata(url) {
+// e la metto al posto di quella salvata sul telefono.
+// La scarico con db.storage...download(): passa da un indirizzo diverso da quello delle foto,
+// così non risponde la copia vecchia salvata sul telefono (né quella della CDN di Supabase).
+async function aggiornaFotoSalvata(url, db) {
     if (!url || !("caches" in window)) return;
     const pulito = url.split("?")[0];
     try {
-        const res = await fetch(pulito + "?v=" + Date.now(), { mode: "cors", credentials: "omit", cache: "no-store" });
-        if (!res.ok) return;
-        const headers = new Headers(res.headers);
+        let blob;
+        const percorso = pulito.split("/object/public/Immagini/")[1];
+        if (db && percorso) {
+            const { data, error } = await db.storage.from("Immagini").download(decodeURIComponent(percorso));
+            if (error) throw error;
+            blob = data;
+        } else {
+            const res = await fetch(pulito + "?v=" + Date.now(), { mode: "cors", credentials: "omit", cache: "no-store" });
+            if (!res.ok) return;
+            blob = await res.blob();
+        }
+        const headers = new Headers({ "Content-Type": blob.type || "image/png" });
         headers.set("x-salvata-il", String(Date.now()));
+        headers.set("last-modified", new Date().toUTCString());
         const cache = await caches.open("gewoodart-foto");
-        await cache.put(pulito, new Response(await res.blob(), { status: 200, statusText: "OK", headers }));
+        await cache.put(pulito, new Response(blob, { status: 200, statusText: "OK", headers }));
     } catch (e) {
         console.warn("Foto non aggiornata sul telefono:", e);
     }

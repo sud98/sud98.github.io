@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=2" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -59,6 +59,7 @@
 
     let colorazioniCache = [];
     let selezionata = null;
+    const versioneFoto = {};      // id -> momento in cui ho sostituito la foto
 
     window.onload = () => {
         loadColorazioni();
@@ -99,7 +100,7 @@
             };
 
             //const imgUrl = BASE_IMG_URL + row.id + ".png";
-            const imgUrl = BASE_IMG_URL + row.id + ".png";
+            const imgUrl = BASE_IMG_URL + row.id + ".png" + (versioneFoto[row.id] ? "?v=" + versioneFoto[row.id] : "");
 
             tr.innerHTML = `
                 <td>${row.id}</td>
@@ -285,7 +286,8 @@
             // Aggiorno cache e tabella
             colorazione.percorsoimmagine = newURL;
             if (fotoPronta?.id === id) fotoPronta = null;
-            await aggiornaFotoSalvata(newURL);
+            await aggiornaFotoSalvata(newURL, db);
+            versioneFoto[id] = Date.now();     // il telefono ricorda ancora la foto vecchia: cambio indirizzo
             alert("Foto sostituita.");
             loadColorazioni();
         };
