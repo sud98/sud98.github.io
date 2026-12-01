@@ -65,3 +65,46 @@ async function muoviMagazzino(db, colorazioneid, delta) {
         console.warn("Magazzino non aggiornato:", e);
     }
 }
+
+// Legge TUTTE le righe di una tabella: Supabase ne restituisce al massimo 1000 per volta
+async function leggiTutto(db, tabella, colonne = "*") {
+    const tutte = [];
+    for (let da = 0; ; da += 1000) {
+        const { data, error } = await db
+            .from(tabella)
+            .select(colonne)
+            .order("id", { ascending: true })
+            .range(da, da + 999);
+        if (error) throw error;
+        tutte.push(...data);
+        if (data.length < 1000) return tutte;
+    }
+}
+
+// Giorni da oggi a una data "AAAA-MM-GG" (negativo = già passata)
+function giorniA(dataISO) {
+    const oggi = new Date();
+    oggi.setHours(0, 0, 0, 0);
+    const giorno = new Date(String(dataISO).slice(0, 10) + "T00:00:00");
+    return Math.round((giorno - oggi) / 86400000);
+}
+
+// Negozi degli acquisti: stessa chiave per "Leroy Merlin", "leroy merlin " ecc.
+function chiaveNegozio(nome) {
+    return String(nome || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+// Nomi dei negozi senza doppioni, i più usati per primi
+function negoziOrdinati(acquisti) {
+    const conta = new Map();
+    for (const a of acquisti) {
+        const nome = String(a.negozio || "").trim();
+        if (nome) conta.set(nome, (conta.get(nome) || 0) + 1);
+    }
+    const perChiave = new Map();     // per ogni chiave tengo la scrittura più usata
+    for (const [nome, n] of conta) {
+        const k = chiaveNegozio(nome);
+        if (!perChiave.has(k) || perChiave.get(k).n < n) perChiave.set(k, { nome, n });
+    }
+    return [...perChiave.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "it")).map(x => x.nome);
+}

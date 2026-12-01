@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=3" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -57,7 +57,8 @@
 <footer class="action-bar">
     <div class="action-bar-inner">
         <button class="btn btn-danger" onclick="eliminaRiga()">Elimina riga</button>
-        <button class="btn btn-primary" onclick="aggiungiRiga()">+ Aggiungi prodotto</button>
+        <button class="btn btn-secondary" onclick="inviaRiepilogo()">Riepilogo</button>
+        <button class="btn btn-primary" onclick="aggiungiRiga()">+ Aggiungi</button>
     </div>
 </footer>
 <div id="notaModal" class="modal">
@@ -85,6 +86,7 @@
     let selezionata = null;
     let destinatarioOrdine = "";
     let rigaNotaSelezionata = null;
+    let nomeDi = {};          // colorazioneid -> "Prodotto · colore" (per il riepilogo)
 
 
     window.onload = () => {
@@ -145,19 +147,26 @@
 
     async function renderDettaglio() {
         const tbody = document.querySelector("#table_dettaglio tbody");
+
+        // Una sola richiesta per tutte le foto dell'ordine (prima ne faceva una per riga)
+        const ids = [...new Set(righeCache.map(r => r.colorazioneid).filter(Boolean))];
+        const fotoDi = {};
+        if (ids.length) {
+            const { data: colori } = await db
+                .from("colorazioni")
+                .select("id, prodottoid, descrizione, percorsoimmagine")
+                .in("id", ids);
+            for (const c of colori || []) fotoDi[c.id] = c.percorsoimmagine;
+            caricaNomi(colori || []);
+        }
+
         tbody.innerHTML = "";
 
         for (const row of righeCache) {
 
             let imgTag = "";
-            const { data: colore } = await db
-                .from("colorazioni")
-                .select("percorsoimmagine")
-                .eq("id", row.colorazioneid)
-                .single();
-
-            if (colore && colore.percorsoimmagine) {
-                imgTag = `<img src="${colore.percorsoimmagine}">`;
+            if (fotoDi[row.colorazioneid]) {
+                imgTag = `<img src="${fotoDi[row.colorazioneid]}">`;
             }
 
             const tr = document.createElement("tr");
@@ -197,6 +206,59 @@
 
             tbody.appendChild(tr);
         }
+    }
+
+    // Nomi leggibili per il riepilogo: preparati subito, così il pulsante risponde al primo tocco
+    async function caricaNomi(colori) {
+        const prodottiIds = [...new Set(colori.map(c => c.prodottoid).filter(Boolean))];
+        const descProdotto = {};
+        if (prodottiIds.length) {
+            const { data } = await db.from("prodotti").select("id, descrizione").in("id", prodottiIds);
+            for (const p of data || []) descProdotto[p.id] = p.descrizione;
+        }
+        nomeDi = {};
+        for (const c of colori) {
+            nomeDi[c.id] = [descProdotto[c.prodottoid], c.descrizione].filter(Boolean).join(" · ") || c.id;
+        }
+    }
+
+    function testoRiepilogo() {
+        const euro = n => "€ " + Number(n || 0).toFixed(2).replace(".", ",");
+        const righe = righeCache.map(r =>
+            `• ${nomeDi[r.colorazioneid] || r.colorazioneid} — ${euro(r.prezzo)}${r.pagato ? " ✅" : ""}`);
+        const totale = righeCache.reduce((s, r) => s + Number(r.prezzo || 0), 0);
+        const pagato = righeCache.filter(r => r.pagato).reduce((s, r) => s + Number(r.prezzo || 0), 0);
+        const scadenza = document.getElementById("info_scadenza").value;
+
+        const testo = [
+            `Ciao ${destinatarioOrdine}! Ecco il riepilogo del tuo ordine GE WoodArt:`,
+            "",
+            ...righe,
+            "",
+            `Totale: ${euro(totale)}`
+        ];
+        if (pagato > 0 && pagato < totale) testo.push(`Già pagato: ${euro(pagato)}`, `Da pagare: ${euro(totale - pagato)}`);
+        else if (pagato >= totale && totale > 0) testo.push("Tutto pagato, grazie! ✅");
+        if (scadenza) testo.push(`Consegna entro: ${new Date(scadenza + "T12:00").toLocaleDateString("it-IT")}`);
+        return testo.join("\n");
+    }
+
+    // Apre la condivisione del telefono (scegli WhatsApp e il contatto); sul computer apre WhatsApp Web
+    async function inviaRiepilogo() {
+        if (!righeCache.length) {
+            alert("L'ordine non ha ancora prodotti.");
+            return;
+        }
+        const testo = testoRiepilogo();
+        if (navigator.share) {
+            try {
+                await navigator.share({ text: testo });
+                return;
+            } catch (e) {
+                if (e.name === "AbortError") return;
+            }
+        }
+        window.open("https://wa.me/?text=" + encodeURIComponent(testo), "_blank");
     }
 
     function apriNota(id, nota) {

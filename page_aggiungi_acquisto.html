@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=3" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -39,7 +39,8 @@
         </div>
         <div class="field">
             <label for="negozio">Negozio</label>
-            <input type="text" id="negozio">
+            <input type="text" id="negozio" list="lista_negozi" autocomplete="off">
+            <datalist id="lista_negozi"></datalist>
         </div>
         <div class="field">
             <label for="link">Link (facoltativo)</label>
@@ -65,9 +66,23 @@
     );
 
 
+    // Suggerimenti: i negozi già usati, i più frequenti per primi
+    let negoziUsati = [];
+    (async () => {
+        const { data } = await client.from("acquisti").select("negozio");
+        negoziUsati = negoziOrdinati(data || []);
+        document.getElementById("lista_negozi").innerHTML =
+            negoziUsati.map(n => `<option value="${n.replace(/"/g, "&quot;")}">`).join("");
+    })();
+
     async function aggiungiAcquisto() {
+        // Se scrivi un negozio già usato (anche con maiuscole o spazi diversi) uso il nome già salvato
+        const campo = document.getElementById("negozio");
+        const scritto = campo.value.trim();
+        campo.value = negoziUsati.find(n => chiaveNegozio(n) === chiaveNegozio(scritto)) || scritto;
+
         const nuovoAcquisto = {
-            descrizione: document.getElementById("descrizione").value,
+            descrizione: document.getElementById("descrizione").value.trim(),
             data: document.getElementById("data").value,
             prezzo: parseFloat(document.getElementById("prezzo").value),
             negozio: document.getElementById("negozio").value,

@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=3" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
@@ -55,8 +55,11 @@
         const oggi = new Date();
 
         // --- 1. Leggo le tabelle ---
-        const { data: acquisti } = await client.from("acquisti").select("*");
-        const { data: vendite } = await client.from("vendite").select("*");
+        // (tutte le righe, anche oltre le 1000 che Supabase dà in una volta)
+        const [acquisti, vendite] = await Promise.all([
+            leggiTutto(client, "acquisti", "data, prezzo"),
+            leggiTutto(client, "vendite", "data, prezzo")
+        ]);
 
         let totaleAcquisti = 0;
         let totaleVendite = 0;

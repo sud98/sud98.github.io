@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Backup · GE WoodArt</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=3" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+<header class="app-header">
+    <a class="icon-btn" href="index.html" aria-label="Torna alla home"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <h1>Backup</h1>
+</header>
+<main class="page page-narrow">
+    <div class="card card-pad form">
+        <p>Scarica tutti i dati dell'app in un unico file Excel, un foglio per tabella: prodotti, colori, vendite, ordini, acquisti, magazzino e sigle.</p>
+        <p class="hint">Salvalo su OneDrive: se un giorno Supabase avesse problemi, i tuoi dati sono lì. Le foto non sono nel file (restano su Supabase e sul telefono).</p>
+        <p class="hint" id="stato" aria-live="polite"></p>
+    </div>
+</main>
+<footer class="action-bar">
+    <div class="action-bar-inner">
+        <button class="btn btn-primary" id="btnBackup" onclick="creaBackup()">Scarica backup Excel</button>
+    </div>
+</footer>
+<script>
+    const client = supabase.createClient(
+        "https://ixarnqyrsonhshkctcki.supabase.co",
+        "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+    );
+
+    // Nome del foglio -> tabella su Supabase
+    const TABELLE = [
+        ["Prodotti", "prodotti"],
+        ["Colori", "colorazioni"],
+        ["Vendite", "vendite"],
+        ["Ordini", "ordini"],
+        ["Righe ordini", "ordine_dettaglio"],
+        ["Acquisti", "acquisti"],
+        ["Magazzino", "magazzino"],
+        ["Sigle prodotto", "sigla_prodotto", false],
+        ["Sigle tipologia", "sigla_tipologia", false],
+        ["Sigle tema", "sigla_tema", false]
+    ];
+
+    let fileFatto = null;     // pronto da condividere al secondo tocco (iPhone)
+
+    const suIPhone = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    async function creaBackup() {
+        const btn = document.getElementById("btnBackup");
+        const stato = document.getElementById("stato");
+
+        // Su iPhone la condivisione va aperta subito dopo il tocco: se il file è già pronto lo condivido
+        if (fileFatto) return salva(fileFatto);
+
+        btn.disabled = true;
+        try {
+            const libro = XLSX.utils.book_new();
+            const riepilogo = [];
+            for (const [foglio, tabella, conId] of TABELLE) {
+                stato.textContent = `Leggo ${foglio.toLowerCase()}…`;
+                let righe;
+                if (conId === false) {
+                    // tabelle piccole senza colonna id
+                    const { data, error } = await client.from(tabella).select("*");
+                    if (error) throw error;
+                    righe = data;
+                } else {
+                    righe = await leggiTutto(client, tabella);
+                }
+                const ws = righe.length ? XLSX.utils.json_to_sheet(righe) : XLSX.utils.aoa_to_sheet([["(vuota)"]]);
+                XLSX.utils.book_append_sheet(libro, ws, foglio);
+                riepilogo.push(`${foglio}: ${righe.length}`);
+            }
+
+            const oggi = new Date().toISOString().slice(0, 10);
+            const dati = XLSX.write(libro, { bookType: "xlsx", type: "array" });
+            fileFatto = new File([dati], `GE WoodArt backup ${oggi}.xlsx`,
+                { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+            stato.textContent = "Fatto ✓ — " + riepilogo.join(" · ");
+            if (suIPhone) {
+                btn.textContent = "Salva il file";
+                stato.textContent += ". Premi «Salva il file» e scegli «Salva su File» o OneDrive.";
+            } else {
+                await salva(fileFatto);
+            }
+        } catch (e) {
+            console.error(e);
+            stato.textContent = "Errore durante il backup: " + (e.message || e);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function salva(file) {
+        if (suIPhone && navigator.canShare?.({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file] });
+                return;
+            } catch (e) {
+                if (e.name === "AbortError") return;
+            }
+        }
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    }
+</script>
+</body>
+</html>

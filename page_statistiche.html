@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=3" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -22,9 +22,30 @@
     <h1>Statistiche</h1>
 </header>
 <main class="page">
-    <div class="tabs two" role="tablist">
-        <button class="tab active" data-ordine="desc" onclick="cambiaOrdine(this)">Più venduti</button>
-        <button class="tab" data-ordine="asc" onclick="cambiaOrdine(this)">Meno venduti</button>
+    <div class="filters">
+        <select id="f_periodo" onchange="mostra()" aria-label="Periodo">
+            <option value="sempre">Da sempre</option>
+            <option value="anno">Quest'anno</option>
+            <option value="annoScorso">L'anno scorso</option>
+            <option value="12mesi">Ultimi 12 mesi</option>
+            <option value="30giorni">Ultimi 30 giorni</option>
+        </select>
+        <select id="f_ordine" onchange="mostra()" aria-label="Ordina">
+            <option value="pezzi">Più venduti</option>
+            <option value="pezziAsc">Meno venduti</option>
+            <option value="incasso">Più incasso</option>
+        </select>
+    </div>
+    <div class="stat-row">
+        <div class="mini-stat"><span>Pezzi</span><strong id="s_pezzi">…</strong></div>
+        <div class="mini-stat"><span>Incasso</span><strong id="s_incasso">…</strong></div>
+        <div class="mini-stat"><span>Prezzo medio</span><strong id="s_medio">…</strong></div>
+    </div>
+    <div class="tabs four" role="tablist">
+        <button class="tab active" data-vista="prodotti" onclick="cambiaVista(this)">Prodotti</button>
+        <button class="tab" data-vista="mesi" onclick="cambiaVista(this)">Mesi</button>
+        <button class="tab" data-vista="temi" onclick="cambiaVista(this)">Temi</button>
+        <button class="tab" data-vista="tipi" onclick="cambiaVista(this)">Tipi</button>
     </div>
     <div class="table-wrap" id="classifica"><p>Caricamento…</p></div>
 </main>
@@ -34,54 +55,49 @@
         "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
     );
 
-    let classifica = [];
-    let ordine = "desc";
+    let vendite = [];       // { id, giorno "AAAA-MM-GG", prezzo, tema, tipo }
+    let info = {};          // colorazioneid -> { foto, desc }
+    let vista = "prodotti";
 
-    // Sola lettura: legge tutte le vendite a blocchi da 1000 (limite di Supabase)
-    async function leggiVendite() {
-        const tutte = [];
-        for (let da = 0; ; da += 1000) {
-            const { data, error } = await client
-                .from("vendite")
-                .select("colorazioneid")
-                .range(da, da + 999);
-            if (error) throw error;
-            tutte.push(...data);
-            if (data.length < 1000) return tutte;
-        }
-    }
+    const euro = n => "€ " + Number(n || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const bello = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : "";
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
+    // Sola lettura
     async function caricaStatistiche() {
         try {
-            const vendite = await leggiVendite();
-            const [{ data: colorazioni, error }, { data: prodotti, error: errProd }] = await Promise.all([
+            const [righe, { data: colorazioni, error }, { data: prodotti, error: errProd }] = await Promise.all([
+                leggiTutto(client, "vendite", "colorazioneid, prezzo, data"),
                 client.from("colorazioni").select("id, prodottoid, descrizione, percorsoimmagine"),
-                client.from("prodotti").select("id, descrizione")
+                client.from("prodotti").select("id, prodotto, tema, descrizione")
             ]);
             if (error) throw error;
             if (errProd) throw errProd;
 
-            const descProdotto = {};
-            for (const p of prodotti) descProdotto[p.id] = p.descrizione || "";
+            const prodotto = {};
+            for (const p of prodotti) prodotto[p.id] = p;
 
             // Descrizione = prodotto · colore (es. "Zucchetta · Arancione")
-            const foto = {}, desc = {};
             for (const c of colorazioni) {
-                if (!foto[c.id] && c.percorsoimmagine) foto[c.id] = c.percorsoimmagine;
-                if (!desc[c.id]) desc[c.id] = [descProdotto[c.prodottoid], c.descrizione].filter(Boolean).join(" · ");
+                if (info[c.id]) continue;
+                info[c.id] = {
+                    foto: c.percorsoimmagine,
+                    desc: [prodotto[c.prodottoid]?.descrizione, c.descrizione].filter(Boolean).join(" · ")
+                };
             }
 
-            const conteggi = {};
-            for (const v of vendite) {
+            vendite = righe.map(v => {
                 const id = v.colorazioneid ?? "";
-                conteggi[id] = (conteggi[id] || 0) + 1;
-            }
-
-            classifica = Object.entries(conteggi).map(([id, n]) => ({
-                id, n, foto: foto[id],
-                // Le vendite manuali non hanno colorazione: il testo salvato è già la descrizione
-                desc: desc[id] || id
-            }));
+                // anche i colori eliminati hanno il prodotto nel codice
+                const p = prodotto[id.split("_")[0]];
+                return {
+                    id,
+                    giorno: String(v.data || "").slice(0, 10),
+                    prezzo: Number(v.prezzo || 0),
+                    tema: p ? (p.tema && p.tema !== "ALTRO" ? bello(p.tema) : "Altro") : "Vendite a mano",
+                    tipo: p ? bello(p.prodotto) : "Vendite a mano"
+                };
+            });
             mostra();
         } catch (e) {
             console.error(e);
@@ -89,37 +105,97 @@
         }
     }
 
+    function nelPeriodo() {
+        const periodo = document.getElementById("f_periodo").value;
+        const oggi = new Date();
+        const anno = oggi.getFullYear();
+        const giorniFa = n => { const d = new Date(oggi); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+        const filtri = {
+            sempre: () => true,
+            anno: g => g.startsWith(String(anno)),
+            annoScorso: g => g.startsWith(String(anno - 1)),
+            "12mesi": g => g >= giorniFa(365),
+            "30giorni": g => g >= giorniFa(30)
+        };
+        return vendite.filter(v => filtri[periodo](v.giorno));
+    }
+
     function mostra() {
+        const lista = nelPeriodo();
+        const incasso = lista.reduce((s, v) => s + v.prezzo, 0);
+        document.getElementById("s_pezzi").textContent = lista.length;
+        document.getElementById("s_incasso").textContent = euro(incasso);
+        document.getElementById("s_medio").textContent = lista.length ? euro(incasso / lista.length) : "—";
+        document.getElementById("f_ordine").disabled = vista !== "prodotti";
+
         const box = document.getElementById("classifica");
-        if (!classifica.length) {
-            box.innerHTML = "<p>Nessuna vendita trovata.</p>";
+        if (!lista.length) {
+            box.innerHTML = "<p>Nessuna vendita in questo periodo.</p>";
             return;
         }
-
-        const righe = [...classifica].sort((a, b) =>
-            ordine === "desc" ? b.n - a.n : a.n - b.n
-        );
-
-        let html = `<table class="stats-list"><thead><tr><th>#</th><th>Foto</th><th>Descrizione</th><th class="num">Venduti</th></tr></thead><tbody>`;
-        righe.forEach((r, i) => {
-            const img = r.foto
-                ? `<img src="${r.foto}" alt="" loading="lazy">`
-                : `<div class="no-img"></div>`;
-            html += `<tr>
-                <td class="pos">${i + 1}</td>
-                <td class="foto">${img}</td>
-                <td class="desc">${r.desc}</td>
-                <td class="qta">${r.n}</td>
-            </tr>`;
-        });
-        html += "</tbody></table>";
-        box.innerHTML = html;
+        box.innerHTML = vista === "prodotti" ? tabellaProdotti(lista)
+            : vista === "mesi" ? barre(raggruppa(lista, v => v.giorno.slice(0, 7)), true)
+            : barre(raggruppa(lista, v => v[vista === "temi" ? "tema" : "tipo"]), false);
         box.scrollTop = 0;
     }
 
-    function cambiaOrdine(btn) {
+    function raggruppa(lista, chiave) {
+        const m = new Map();
+        for (const v of lista) {
+            const k = chiave(v);
+            const g = m.get(k) || { nome: k, n: 0, incasso: 0 };
+            g.n++;
+            g.incasso += v.prezzo;
+            m.set(k, g);
+        }
+        return [...m.values()];
+    }
+
+    function tabellaProdotti(lista) {
+        const ordine = document.getElementById("f_ordine").value;
+        const righe = raggruppa(lista, v => v.id).sort((a, b) =>
+            ordine === "pezziAsc" ? a.n - b.n :
+            ordine === "incasso" ? b.incasso - a.incasso :
+            b.n - a.n);
+
+        let html = `<table class="stats-list"><thead><tr><th>#</th><th>Foto</th><th>Descrizione</th><th class="num">Venduti</th></tr></thead><tbody>`;
+        righe.forEach((r, i) => {
+            const c = info[r.nome] || {};
+            const img = c.foto ? `<img src="${c.foto}" alt="" loading="lazy">` : `<div class="no-img"></div>`;
+            html += `<tr>
+                <td class="pos">${i + 1}</td>
+                <td class="foto">${img}</td>
+                <td class="desc">${esc(c.desc || r.nome)}</td>
+                <td class="qta">${r.n}<small>${euro(r.incasso)}</small></td>
+            </tr>`;
+        });
+        return html + "</tbody></table>";
+    }
+
+    // Barre orizzontali: lunghezza = incasso
+    function barre(gruppi, perMese) {
+        if (perMese) gruppi.sort((a, b) => b.nome.localeCompare(a.nome));     // dal mese più recente
+        else gruppi.sort((a, b) => b.incasso - a.incasso);
+        const max = Math.max(...gruppi.map(g => g.incasso), 1);
+        const nomeMese = k => {
+            const [a, m] = k.split("-");
+            const testo = new Date(Number(a), Number(m) - 1, 1).toLocaleDateString("it-IT", { month: "long", year: "numeric" });
+            return testo.charAt(0).toUpperCase() + testo.slice(1);
+        };
+        return `<div class="barre">` + gruppi.map(g => `
+            <div class="barra-riga">
+                <div class="barra-testo">
+                    <span>${esc(perMese ? nomeMese(g.nome) : g.nome)}</span>
+                    <strong>${euro(g.incasso)}</strong>
+                </div>
+                <div class="barra"><div style="width:${Math.max(2, g.incasso / max * 100)}%"></div></div>
+                <small>${g.n} ${g.n === 1 ? "pezzo" : "pezzi"}</small>
+            </div>`).join("") + `</div>`;
+    }
+
+    function cambiaVista(btn) {
         document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === btn));
-        ordine = btn.dataset.ordine;
+        vista = btn.dataset.vista;
         mostra();
     }
 

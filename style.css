@@ -834,3 +834,61 @@ table.stock-list tr.esaurito td.foto img { opacity: 0.55; }
 .action-bar-inner.griglia { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .action-bar-inner.griglia .btn { min-height: 46px; padding: 0 10px; }
 @media (min-width: 640px) { .action-bar-inner.griglia { grid-template-columns: repeat(4, 1fr); } }
+
+/* ---------- Ordini in scadenza ---------- */
+#table_ordini tr.scaduto td { background: var(--danger-soft); }
+#table_ordini tr.in-scadenza td { background: var(--warn-soft); }
+.scad { margin-top: 2px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.scad.scaduto { color: var(--danger); }
+.scad.in-scadenza { color: var(--warn); }
+.tile small.avviso { font-weight: 700; }
+.tile small.avviso.scaduto { color: var(--danger); }
+.tile small.avviso.in-scadenza { color: var(--warn); }
+
+/* ---------- Unisci negozi ---------- */
+.modal-content.negozi { max-height: 88vh; }
+.negozi-lista { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.negozio-riga { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.negozio-riga:last-child { border-bottom: none; }
+.negozio-riga input { appearance: auto; -webkit-appearance: checkbox; width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+.negozio-riga span { flex: 1; overflow-wrap: anywhere; }
+.negozio-riga small { font-weight: 700; color: var(--muted); }
+.negozio-riga.doppione { background: var(--warn-soft); }
+
+/* ---------- Statistiche ---------- */
+.tabs.four { grid-template-columns: repeat(4, 1fr); }
+.stat-row { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mini-stat { padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.mini-stat span { display: block; font-size: 12px; font-weight: 700; color: var(--muted); }
+.mini-stat strong { display: block; margin-top: 2px; font-size: 17px; font-weight: 800; white-space: nowrap; }
+table.stats-list td.qta small { display: block; font-size: 12px; font-weight: 700; color: var(--muted); }
+.barre { padding: 6px 14px; }
+.barra-riga { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.barra-riga:last-child { border-bottom: none; }
+.barra-testo { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
+.barra-testo strong { font-weight: 800; white-space: nowrap; }
+.barra { height: 10px; margin: 6px 0 4px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.barra div { height: 100%; border-radius: 5px; background: var(--accent); }
+.barra-riga small { font-size: 12px; color: var(--muted); }
+
+/* ---------- Mercatino ---------- */
+.mercato-grid { padding: 10px; }
+.mercato-grid > p { grid-column: 1 / -1; margin: 0; padding: 24px 0; text-align: center; color: var(--muted); }
+.mercato-item { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; font: inherit; color: var(--text); text-align: left; -webkit-tap-highlight-color: transparent; }
+.mercato-item b { display: block; margin-top: 2px; font-size: 14px; font-weight: 800; color: var(--accent); }
+.mercato-item:active { transform: scale(0.97); }
+.mercato-item.in-corso { opacity: 0.5; }
+.mercato-item.venduto { border-color: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.mercato-barra { align-items: center; }
+.mercato-totale { flex: 1; min-width: 0; }
+.mercato-totale span { display: block; font-size: 12px; font-weight: 700; color: var(--muted); }
+.mercato-totale strong { display: block; font-size: 22px; font-weight: 800; }
+.mercato-barra .btn { flex: none; }
+.btn:disabled { opacity: 0.45; }
+.toast {
+    position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 120;
+    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 12px;
+    background: var(--text); color: var(--surface); font-weight: 700; font-size: 14px;
+    transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
+}
+.toast.visibile { opacity: 1; transform: translate(-50%, 0); }

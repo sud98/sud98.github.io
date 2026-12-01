@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Mercatino · GE WoodArt</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=3" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="app-list">
+<header class="app-header">
+    <a class="icon-btn" href="index.html" aria-label="Torna alla home"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <h1>Mercatino</h1>
+</header>
+<main class="page">
+    <div class="filters">
+        <input type="text" id="nome_mercatino" class="full" placeholder="Nome del mercatino (es. Mercatino Camisano)"
+               onchange="salvaNome()" aria-label="Nome del mercatino">
+        <select id="f_prodotto" onchange="mostra()" aria-label="Prodotto">
+            <option value="">Tutti i prodotti</option>
+        </select>
+        <input type="text" id="f_testo" placeholder="Cerca..." oninput="mostra()">
+    </div>
+    <p class="hint">Tocca la foto di quello che hai venduto: la vendita viene registrata subito. Sbagliato? Premi «Annulla ultima».</p>
+    <div class="table-wrap">
+        <div class="bro-grid mercato-grid" id="griglia"><p>Caricamento…</p></div>
+    </div>
+</main>
+<footer class="action-bar">
+    <div class="action-bar-inner mercato-barra">
+        <div class="mercato-totale">
+            <span id="t_titolo">Oggi</span>
+            <strong id="t_totale">…</strong>
+        </div>
+        <button class="btn btn-secondary" id="btnAnnulla" onclick="annullaUltima()" disabled>Annulla ultima</button>
+    </div>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+    const client = supabase.createClient(
+        "https://ixarnqyrsonhshkctcki.supabase.co",
+        "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+    );
+
+    let articoli = [];        // una scheda per ogni colorazione con foto
+    const registrate = [];    // vendite fatte da questa pagina, per «Annulla ultima»
+    let occupato = false;
+
+    const euro = n => "€ " + Number(n || 0).toFixed(2).replace(".", ",");
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    const bello = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : "";
+
+    function leggiNome() {
+        try { return localStorage.getItem("mercatino_nome") || ""; } catch (e) { return ""; }
+    }
+    function salvaNome() {
+        const nome = document.getElementById("nome_mercatino").value.trim();
+        try { localStorage.setItem("mercatino_nome", nome); } catch (e) {}
+        aggiornaTotale();
+    }
+    const destinatario = () => document.getElementById("nome_mercatino").value.trim() || "Mercatino";
+
+    async function carica() {
+        document.getElementById("nome_mercatino").value = leggiNome();
+        const [{ data: col, error: e1 }, { data: prod, error: e2 }] = await Promise.all([
+            client.from("colorazioni").select("id, prodottoid, descrizione, percorsoimmagine").order("id"),
+            client.from("prodotti").select("id, prodotto, descrizione, prezzo")
+        ]);
+        if (e1 || e2) {
+            console.error(e1 || e2);
+            document.getElementById("griglia").innerHTML = "<p>Errore nel caricamento</p>";
+            return;
+        }
+        const prodotti = {};
+        for (const p of prod) prodotti[p.id] = p;
+
+        articoli = col.filter(c => c.percorsoimmagine && prodotti[c.prodottoid]).map(c => {
+            const p = prodotti[c.prodottoid];
+            return {
+                id: c.id,
+                foto: c.percorsoimmagine,
+                tipo: p.prodotto || "",
+                nome: [p.descrizione, c.descrizione].filter(Boolean).join(" · ") || c.id,
+                prezzo: Number(p.prezzo || 0)
+            };
+        });
+
+        const sel = document.getElementById("f_prodotto");
+        [...new Set(articoli.map(a => a.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")).forEach(t => {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = bello(t);
+            sel.appendChild(opt);
+        });
+        mostra();
+        aggiornaTotale();
+    }
+
+    function mostra() {
+        const tipo = document.getElementById("f_prodotto").value;
+        const testo = document.getElementById("f_testo").value.trim().toLowerCase();
+        const lista = articoli
+            .filter(a => !tipo || a.tipo === tipo)
+            .filter(a => !testo || a.nome.toLowerCase().includes(testo) || a.id.toLowerCase().includes(testo));
+
+        document.getElementById("griglia").innerHTML = lista.length
+            ? lista.map(a => `
+                <button type="button" class="bro-item mercato-item" onclick="vendi('${a.id}', this)">
+                    <img src="${a.foto}" alt="" loading="lazy">
+                    <span>${esc(a.nome)}</span>
+                    <b>${euro(a.prezzo)}</b>
+                </button>`).join("")
+            : "<p>Nessun prodotto.</p>";
+    }
+
+    async function vendi(id, scheda) {
+        if (occupato) return;            // evito doppie vendite con un doppio tocco
+        const a = articoli.find(x => x.id === id);
+        if (!a) return;
+        occupato = true;
+        scheda.classList.add("in-corso");
+
+        const { data, error } = await client
+            .from("vendite")
+            .insert({ colorazioneid: a.id, prezzo: a.prezzo, destinatario: destinatario(), data: new Date().toISOString() })
+            .select("id")
+            .single();
+
+        scheda.classList.remove("in-corso");
+        occupato = false;
+        if (error) {
+            console.error(error);
+            alert("Vendita non registrata: " + error.message);
+            return;
+        }
+
+        await muoviMagazzino(client, a.id, -1);
+        registrate.push({ idVendita: data.id, articolo: a });
+        document.getElementById("btnAnnulla").disabled = false;
+        scheda.classList.add("venduto");
+        setTimeout(() => scheda.classList.remove("venduto"), 700);
+        avviso(`Venduto: ${a.nome} — ${euro(a.prezzo)}`);
+        aggiornaTotale();
+    }
+
+    async function annullaUltima() {
+        const ultima = registrate[registrate.length - 1];
+        if (!ultima || occupato) return;
+        if (!confirm(`Annullo «${ultima.articolo.nome}» — ${euro(ultima.articolo.prezzo)}?`)) return;
+
+        occupato = true;
+        const { error } = await client.from("vendite").delete().eq("id", ultima.idVendita);
+        occupato = false;
+        if (error) {
+            alert("Non riesco ad annullare: " + error.message);
+            return;
+        }
+        await muoviMagazzino(client, ultima.articolo.id, 1);
+        registrate.pop();
+        document.getElementById("btnAnnulla").disabled = !registrate.length;
+        avviso("Vendita annullata");
+        aggiornaTotale();
+    }
+
+    // Totale di oggi per questo mercatino (letto da Supabase: vale anche se riapri la pagina)
+    async function aggiornaTotale() {
+        const inizio = new Date();
+        inizio.setHours(0, 0, 0, 0);
+        const { data, error } = await client
+            .from("vendite")
+            .select("prezzo")
+            .eq("destinatario", destinatario())
+            .gte("data", inizio.toISOString());
+        if (error) return;
+        const totale = data.reduce((s, v) => s + Number(v.prezzo || 0), 0);
+        document.getElementById("t_titolo").textContent = `Oggi · ${data.length} ${data.length === 1 ? "pezzo" : "pezzi"}`;
+        document.getElementById("t_totale").textContent = euro(totale);
+    }
+
+    let timerAvviso;
+    function avviso(testo) {
+        const t = document.getElementById("toast");
+        t.textContent = testo;
+        t.classList.add("visibile");
+        clearTimeout(timerAvviso);
+        timerAvviso = setTimeout(() => t.classList.remove("visibile"), 2200);
+    }
+
+    window.onload = carica;
+</script>
+</body>
+</html>

@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js" defer></script>
+    <script src="app.js?v=3" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -121,9 +121,13 @@
                 else if (row.stato === "PREPARATO") {classeStato = "stato-preparato"; testo_stato = "PREP";}
                 else if (row.stato === "CONSEGNATO") {classeStato = "stato-consegnato"; testo_stato = "CONS";}
 
+                // Ordini non consegnati: in rosso se scaduti, in giallo se scadono entro 3 giorni
+                const avviso = avvisoScadenza(row);
+                if (avviso) tr.classList.add(avviso.classe);
+
                 tr.innerHTML = `
                     <td>${row.destinatario}</td>
-                    <td>${row.scadenza_consegna}</td>
+                    <td>${row.scadenza_consegna}${avviso ? `<div class="scad ${avviso.classe}">${avviso.testo}</div>` : ""}</td>
                     <td><span class="${classeStato}">${testo_stato}</span></td>
                     <td class="flag-btn ${row.pagato ? 'flag-true' : 'flag-false'}"
                     onclick="togglePagato('${row.id}', ${row.pagato}, '${row.destinatario}')">
@@ -205,6 +209,16 @@
             await db.from("vendite").delete().eq("id", data[0].id);
             await muoviMagazzino(db, colorazioneid, 1);
         }
+    }
+
+    function avvisoScadenza(row) {
+        if (row.stato === "CONSEGNATO" || !row.scadenza_consegna) return null;
+        const giorni = giorniA(row.scadenza_consegna);
+        if (giorni < 0) return { classe: "scaduto", testo: `Scaduto da ${-giorni} ${giorni === -1 ? "giorno" : "giorni"}` };
+        if (giorni === 0) return { classe: "in-scadenza", testo: "Oggi" };
+        if (giorni === 1) return { classe: "in-scadenza", testo: "Domani" };
+        if (giorni <= 3) return { classe: "in-scadenza", testo: `Tra ${giorni} giorni` };
+        return null;
     }
 
     // Tocco sull'intestazione: stesso campo = inverte, campo nuovo = crescente
