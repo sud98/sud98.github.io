@@ -900,3 +900,9 @@ table.stats-list td.qta small { display: block; font-size: 12px; font-weight: 70
     color: var(--danger); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
 }
 .togli-filtri[hidden] { display: none; }
+
+/* ---------- Accesso ---------- */
+.login { width: 100%; max-width: 380px; }
+.login .btn { width: 100%; }
+.login-errore { margin: 0; min-height: 1.2em; color: var(--danger); font-weight: 700; font-size: 14px; }
+.home .esci { margin: 18px auto 0; color: var(--muted); }

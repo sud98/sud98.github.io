@@ -1,3 +1,42 @@
+// ---------- Accesso ----------
+// Solo chi ha fatto l'accesso può usare l'app: senza accesso si va alla pagina di login.
+// Supabase salva l'accesso sul telefono (sempre con questa chiave) e lo rinnova da solo.
+const CHIAVE_ACCESSO = "sb-ixarnqyrsonhshkctcki-auth-token";
+const PAGINA_LOGIN = "page_login.html";
+
+function accessoSalvato() {
+    try {
+        const s = JSON.parse(localStorage.getItem(CHIAVE_ACCESSO));
+        return !!(s && s.refresh_token);
+    } catch (e) {
+        return false;
+    }
+}
+
+(function controllaAccesso() {
+    const pagina = location.pathname.split("/").pop() || "index.html";
+    if (pagina === PAGINA_LOGIN) {
+        if (accessoSalvato()) location.replace("index.html");
+        return;
+    }
+    if (!accessoSalvato()) {
+        location.replace(PAGINA_LOGIN + "?torna=" + encodeURIComponent(pagina + location.search));
+    }
+})();
+
+async function esci() {
+    if (!confirm("Vuoi uscire dall'app su questo telefono?")) return;
+    try {
+        const db = supabase.createClient(
+            "https://ixarnqyrsonhshkctcki.supabase.co",
+            "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+        );
+        await db.auth.signOut();
+    } catch (e) {}
+    try { localStorage.removeItem(CHIAVE_ACCESSO); } catch (e) {}
+    location.replace(PAGINA_LOGIN);
+}
+
 // Registra il service worker: l'app si installa sul telefono e si apre anche senza rete
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {

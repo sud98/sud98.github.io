@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Accedi · GE WoodArt</title>
+    <meta name="theme-color" content="#f6f3ee" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=5" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<main class="home">
+    <img src="logo.png" alt="GE WoodArt" class="home-logo">
+    <form class="card card-pad form login" onsubmit="accedi(event)">
+        <div class="field">
+            <label for="email">Email</label>
+            <input type="email" id="email" autocomplete="username" inputmode="email" required>
+        </div>
+        <div class="field">
+            <label for="password">Password</label>
+            <input type="password" id="password" autocomplete="current-password" required>
+        </div>
+        <p class="login-errore" id="errore" aria-live="polite"></p>
+        <button type="submit" class="btn btn-primary" id="btnAccedi">Accedi</button>
+    </form>
+</main>
+<script>
+    const client = supabase.createClient(
+        "https://ixarnqyrsonhshkctcki.supabase.co",
+        "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+    );
+
+    // Dopo l'accesso torno alla pagina da cui arrivavo (solo pagine di questa app)
+    function destinazione() {
+        const torna = new URLSearchParams(location.search).get("torna") || "";
+        return /^[\w-]+\.html(\?[^#]*)?$/.test(torna) ? torna : "index.html";
+    }
+
+    async function accedi(e) {
+        e.preventDefault();
+        const btn = document.getElementById("btnAccedi");
+        const errore = document.getElementById("errore");
+        errore.textContent = "";
+        btn.disabled = true;
+
+        const { error } = await client.auth.signInWithPassword({
+            email: document.getElementById("email").value.trim(),
+            password: document.getElementById("password").value
+        });
+
+        btn.disabled = false;
+        if (error) {
+            errore.textContent = error.message === "Invalid login credentials"
+                ? "Email o password sbagliate."
+                : "Accesso non riuscito: " + error.message;
+            return;
+        }
+        location.replace(destinazione());
+    }
+</script>
+</body>
+</html>
