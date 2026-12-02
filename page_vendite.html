@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=5" defer></script>
+    <script src="app.js?v=7" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -53,6 +53,39 @@
         let vendite = [];
         let mappaColorazioni = {};      // colorazioneid -> [foto]
         let infoColore = {};            // colorazioneid -> { prodotto, tipologia, tema, testo }
+        let fotoLavoroDi = {};          // "cliente|testo" -> foto del lavoro personalizzato (dall'ordine)
+        let fotoVendite = new Set();    // id vendite con foto propria (ordine eliminato)
+
+        const chiaveLavoro = (destinatario, testo) =>
+            String(destinatario || "").trim().toLowerCase() + "|" + String(testo || "").trim().toLowerCase();
+
+        // Foto dei lavori personalizzati: la vendita ha lo stesso cliente e lo stesso testo della riga d'ordine
+        async function caricaFotoLavori() {
+            const [ordiniConFoto, venditeConFoto] = await Promise.all([
+                elencoFotoLavori(client, "ordini"),
+                elencoFotoLavori(client, "vendite")
+            ]);
+            fotoVendite = venditeConFoto;
+            fotoLavoroDi = {};
+            const ids = [...ordiniConFoto];
+            if (!ids.length) return;
+            const { data: righe } = await client.from("ordine_dettaglio").select("id, ordineid, colorazioneid").in("id", ids);
+            if (!righe || !righe.length) return;
+            const { data: ordini } = await client.from("ordini").select("id, destinatario")
+                .in("id", [...new Set(righe.map(r => r.ordineid))]);
+            const clienteDi = {};
+            for (const o of ordini || []) clienteDi[o.id] = o.destinatario;
+            for (const r of righe) {
+                if (!(r.ordineid in clienteDi)) continue;
+                const k = chiaveLavoro(clienteDi[r.ordineid], r.colorazioneid);
+                if (!fotoLavoroDi[k]) fotoLavoroDi[k] = urlFotoLavoro("ordini", r.id);
+            }
+        }
+
+        function fotoDelLavoro(v) {
+            if (fotoVendite.has(String(v.id))) return urlFotoLavoro("vendite", v.id);
+            return fotoLavoroDi[chiaveLavoro(v.destinatario, v.colorazioneid)] || null;
+        }
 
         // Supabase restituisce al massimo 1000 righe per volta: leggo a blocchi
         async function leggiVendite() {
@@ -75,7 +108,8 @@
                 const [lette, { data: colorazioni, error: e1 }, { data: prodotti, error: e2 }] = await Promise.all([
                     leggiVendite(),
                     client.from("colorazioni").select("*"),
-                    client.from("prodotti").select("id, prodotto, tipologia, tema, descrizione")
+                    client.from("prodotti").select("id, prodotto, tipologia, tema, descrizione"),
+                    caricaFotoLavori().catch(e => console.warn("Foto dei lavori non lette:", e))
                 ]);
                 if (e1 || e2) throw e1 || e2;
                 vendite = lette;
@@ -158,7 +192,8 @@
             let html = `<table class="sales"><thead><tr><th>Foto</th><th>Vendita</th><th class="num">Prezzo</th></tr></thead><tbody>`;
 
             for (const riga of dati) {
-                const imgs = mappaColorazioni[riga.colorazioneid] || [];
+                let imgs = mappaColorazioni[riga.colorazioneid] || [];
+                if (!imgs.length && fotoDelLavoro(riga)) imgs = [fotoDelLavoro(riga)];
                 const foto = imgs.length
                     ? imgs.map(src => `<img src="${src}" alt="" loading="lazy">`).join("")
                     : `<div class="no-img"></div>`;
@@ -214,6 +249,8 @@
 
             // Vendita annullata: il pezzo torna in magazzino
             if (vendita) await muoviMagazzino(client, vendita.colorazioneid, 1);
+            // Se la vendita aveva una foto propria (da un ordine eliminato), la tolgo
+            if (fotoVendite.has(String(rigaSelezionata))) await eliminaFotoLavoro(client, "vendite", rigaSelezionata);
 
             alert("Riga eliminata.");
             rigaSelezionata = null;

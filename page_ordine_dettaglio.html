@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=5" defer></script>
+    <script src="app.js?v=7" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -37,7 +37,7 @@
         </div>
         <p class="salvato full" id="info_salvato" aria-live="polite"></p>
     </div>
-    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca due volte il prodotto per la nota.</p>
+    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca due volte il prodotto per la nota. Sui lavori personalizzati tocca 📷 per aggiungere la foto.</p>
     <div class="table-wrap wide">
         <table id="table_dettaglio">
             <thead>
@@ -71,6 +71,19 @@
         </div>
     </div>
 </div>
+<div id="fotoModal" class="modal" onclick="if (event.target === this) chiudiFoto()">
+    <div class="modal-content foto-lavoro-modal">
+        <h3 id="fotoTitolo">Foto del lavoro</h3>
+        <img id="fotoGrande" alt="">
+        <div class="modal-buttons">
+            <button class="btn btn-danger" onclick="eliminaFoto()">Elimina</button>
+            <button class="btn btn-secondary" onclick="scaricaFoto()">Scarica</button>
+            <button class="btn btn-secondary" onclick="scegliFoto(fotoAperta)">Sostituisci</button>
+        </div>
+        <button class="btn btn-primary" onclick="chiudiFoto()">Chiudi</button>
+    </div>
+</div>
+<input type="file" id="fileLavoro" accept="image/*" hidden onchange="fotoScelta(this)">
 <script>
     const { createClient } = supabase;
 
@@ -87,6 +100,10 @@
     let destinatarioOrdine = "";
     let rigaNotaSelezionata = null;
     let nomeDi = {};          // colorazioneid -> "Prodotto · colore" (per il riepilogo)
+    let fotoLavori = null;    // id delle righe che hanno la foto del lavoro (letto una volta sola)
+    const versioneFoto = {};  // id riga -> numero, per mostrare subito la foto appena cambiata
+    let fotoAperta = null;    // riga di cui è aperta la foto grande
+    let rigaPerFoto = null;   // riga a cui sto aggiungendo la foto
 
 
     window.onload = () => {
@@ -159,6 +176,7 @@
             for (const c of colori || []) fotoDi[c.id] = c.percorsoimmagine;
             caricaNomi(colori || []);
         }
+        if (!fotoLavori) fotoLavori = await elencoFotoLavori(db, "ordini");
 
         tbody.innerHTML = "";
 
@@ -167,6 +185,12 @@
             let imgTag = "";
             if (fotoDi[row.colorazioneid]) {
                 imgTag = `<img src="${fotoDi[row.colorazioneid]}">`;
+            } else if (fotoLavori.has(String(row.id))) {
+                // lavoro personalizzato con foto: toccala per vederla grande
+                const v = versioneFoto[row.id] ? "?v=" + versioneFoto[row.id] : "";
+                imgTag = `<img src="${urlFotoLavoro("ordini", row.id)}${v}" alt="" class="foto-lavoro" onclick="apriFoto('${row.id}')">`;
+            } else {
+                imgTag = `<button type="button" class="foto-lavoro-btn" aria-label="Aggiungi foto del lavoro" onclick="scegliFoto('${row.id}')">📷</button>`;
             }
 
             const tr = document.createElement("tr");
@@ -186,7 +210,7 @@
                     ${row.prezzo}
                 </td>
 
-                <td class="img-cell">${imgTag}</td>
+                <td class="img-cell" data-foto-riga="${row.id}">${imgTag}</td>
 
                 <td class="flag-btn ${row.preparato ? 'flag-true' : 'flag-false'}"
                     onclick="togglePreparato('${row.id}', ${row.preparato})">
@@ -283,6 +307,66 @@
         document.getElementById("notaModal").style.display = "none";
     }
 
+
+    // ---------- Foto dei lavori personalizzati ----------
+    const rigaDa = id => righeCache.find(r => String(r.id) === String(id));
+
+    function scegliFoto(id) {
+        rigaPerFoto = id;
+        const input = document.getElementById("fileLavoro");
+        input.value = "";
+        input.click();
+    }
+
+    async function fotoScelta(input) {
+        const file = input.files && input.files[0];
+        const id = rigaPerFoto;
+        if (!file || !id) return;
+        chiudiFoto();
+        const cella = document.querySelector(`[data-foto-riga="${id}"]`);
+        if (cella) cella.innerHTML = `<span class="foto-carico">Carico…</span>`;
+        try {
+            await caricaFotoLavoro(db, "ordini", id, file);
+            fotoLavori.add(String(id));
+            versioneFoto[id] = Date.now();
+        } catch (e) {
+            console.error(e);
+            alert("Foto non caricata: " + (e.message || e));
+        }
+        renderDettaglio();
+    }
+
+    function apriFoto(id) {
+        const riga = rigaDa(id);
+        fotoAperta = id;
+        document.getElementById("fotoTitolo").textContent = riga ? riga.colorazioneid : "Foto del lavoro";
+        const v = versioneFoto[id] ? "?v=" + versioneFoto[id] : "";
+        document.getElementById("fotoGrande").src = urlFotoLavoro("ordini", id) + v;
+        document.getElementById("fotoModal").style.display = "flex";
+    }
+
+    function chiudiFoto() {
+        document.getElementById("fotoModal").style.display = "none";
+    }
+
+    function scaricaFoto() {
+        const riga = rigaDa(fotoAperta);
+        const nome = (riga ? riga.colorazioneid : "lavoro").replace(/[^\w\- ]+/g, "").trim() || "lavoro";
+        scaricaFotoDa(urlFotoLavoro("ordini", fotoAperta), nome + ".jpg");
+    }
+
+    async function eliminaFoto() {
+        if (!confirm("Vuoi eliminare la foto di questo lavoro?")) return;
+        const id = fotoAperta;
+        const error = await eliminaFotoLavoro(db, "ordini", id);
+        if (error) {
+            alert("Foto non eliminata: " + error.message);
+            return;
+        }
+        fotoLavori.delete(String(id));
+        chiudiFoto();
+        renderDettaglio();
+    }
 
     function evidenziaRiga(trSel) {
         document.querySelectorAll("#table_dettaglio tbody tr").forEach(tr => {
@@ -451,8 +535,20 @@
             alert("Seleziona una riga");
             return;
         }
-        if (!confirm("Vuoi eliminare questa riga dall'ordine?")) return;
-        await db.from("ordine_dettaglio").delete().eq("id", selezionata.id);
+        const conFoto = fotoLavori && fotoLavori.has(String(selezionata.id));
+        const avviso = !conFoto ? ""
+            : selezionata.pagato ? "\n\nLa foto del lavoro resterà sulla vendita."
+            : "\n\nVerrà eliminata anche la foto del lavoro.";
+        if (!confirm("Vuoi eliminare questa riga dall'ordine?" + avviso)) return;
+        const { error } = await db.from("ordine_dettaglio").delete().eq("id", selezionata.id);
+        if (error) {
+            alert("Errore eliminando la riga.");
+            return;
+        }
+        if (conFoto) {
+            await passaFotoAllaVendita(db, selezionata, destinatarioOrdine);
+            fotoLavori.delete(String(selezionata.id));
+        }
         selezionata = null;
         loadDettaglio();
     }

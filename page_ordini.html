@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=5" defer></script>
+    <script src="app.js?v=7" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -255,6 +255,12 @@
 
         if (!confirm("Vuoi eliminare l'ordine di " + ordineSelezionato.destinatario + "?")) return;
 
+        // Le righe le leggo prima: dopo l'eliminazione potrebbero non esserci più
+        const { data: righe } = await db
+            .from("ordine_dettaglio")
+            .select("id, colorazioneid, prezzo, pagato")
+            .eq("ordineid", ordineSelezionato.id);
+
         const { error } = await db
             .from("ordini")
             .delete()
@@ -263,6 +269,14 @@
         if (error) {
             alert("Errore eliminando ordine");
             return;
+        }
+
+        // Foto dei lavori personalizzati: quelle pagate passano alla vendita, le altre si eliminano
+        if (righe && righe.length) {
+            const conFoto = await elencoFotoLavori(db, "ordini");
+            for (const riga of righe) {
+                if (conFoto.has(String(riga.id))) await passaFotoAllaVendita(db, riga, ordineSelezionato.destinatario);
+            }
         }
 
         ordineSelezionato = null;

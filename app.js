@@ -37,6 +37,72 @@ async function esci() {
     location.replace(PAGINA_LOGIN);
 }
 
+// Cambia la password di chi ha fatto l'accesso su questo telefono
+function cambiaPassword() {
+    let modal = document.getElementById("passwordModal");
+    if (!modal) {
+        modal = document.createElement("div");
+        modal.id = "passwordModal";
+        modal.className = "modal";
+        modal.innerHTML = `
+            <form class="modal-content" onsubmit="salvaPassword(event)">
+                <h3>Cambia password</h3>
+                <div class="field">
+                    <label for="pw_nuova">Nuova password</label>
+                    <input type="password" id="pw_nuova" autocomplete="new-password" minlength="6" required>
+                </div>
+                <div class="field">
+                    <label for="pw_ripeti">Ripeti la nuova password</label>
+                    <input type="password" id="pw_ripeti" autocomplete="new-password" minlength="6" required>
+                </div>
+                <p class="login-errore" id="pw_errore" aria-live="polite"></p>
+                <div class="modal-buttons">
+                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('passwordModal').style.display='none'">Annulla</button>
+                    <button type="submit" class="btn btn-primary" id="pw_salva">Salva</button>
+                </div>
+            </form>`;
+        document.body.appendChild(modal);
+    }
+    modal.querySelector("form").reset();
+    document.getElementById("pw_errore").textContent = "";
+    modal.style.display = "flex";
+    document.getElementById("pw_nuova").focus();
+}
+
+async function salvaPassword(e) {
+    e.preventDefault();
+    const nuova = document.getElementById("pw_nuova").value;
+    const errore = document.getElementById("pw_errore");
+    const btn = document.getElementById("pw_salva");
+    errore.textContent = "";
+    if (nuova.length < 6) return errore.textContent = "Usa almeno 6 caratteri.";
+    if (nuova !== document.getElementById("pw_ripeti").value) return errore.textContent = "Le due password non sono uguali.";
+
+    btn.disabled = true;
+    let error;
+    try {
+        const db = supabase.createClient(
+            "https://ixarnqyrsonhshkctcki.supabase.co",
+            "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+        );
+        ({ error } = await db.auth.updateUser({ password: nuova }));
+    } catch (ex) {
+        error = ex;
+    }
+    btn.disabled = false;
+
+    if (error) {
+        const msg = String(error.message || error);
+        errore.textContent = /different from the old/i.test(msg) ? "È uguale alla password di adesso: scegline una diversa."
+            : /weak|short|characters/i.test(msg) ? "Password troppo debole: usane una più lunga."
+            : /session/i.test(msg) ? "Accesso scaduto: premi «Esci», rientra e riprova."
+            : "Password non cambiata: " + msg;
+        return;
+    }
+    document.getElementById("passwordModal").style.display = "none";
+    alert("Password cambiata. Dalla prossima volta usa quella nuova.");
+}
+
 // Registra il service worker: l'app si installa sul telefono e si apre anche senza rete
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
@@ -90,6 +156,135 @@ async function dimenticaFotoSalvata(url) {
         const cache = await caches.open("gewoodart-foto");
         await cache.delete(url.split("?")[0]);
     } catch (e) {}
+}
+
+// ---------- Foto dei lavori personalizzati ----------
+// Stanno nel bucket Immagini, cartella "ordini/<id riga ordine>.jpg".
+// Se una riga pagata viene eliminata, la foto passa a "vendite/<id vendita>.jpg".
+// Il nome del file basta a ritrovarle: nessuna colonna in più nel database.
+const FOTO_LAVORI_BASE = "https://ixarnqyrsonhshkctcki.supabase.co/storage/v1/object/public/Immagini/";
+
+function urlFotoLavoro(cartella, id) {
+    return FOTO_LAVORI_BASE + cartella + "/" + id + ".jpg";
+}
+
+// Elenco delle foto di una cartella (una richiesta leggera, nessuna immagine scaricata)
+async function elencoFotoLavori(db, cartella) {
+    const nomi = new Set();
+    for (let da = 0; ; da += 1000) {
+        const { data, error } = await db.storage.from("Immagini").list(cartella, { limit: 1000, offset: da });
+        if (error) { console.warn("Elenco foto non letto:", error); return nomi; }
+        for (const f of data) if (f.name.endsWith(".jpg")) nomi.add(f.name.slice(0, -4));
+        if (data.length < 1000) return nomi;
+    }
+}
+
+// Foto del telefono (3-5 MB) → JPEG di circa 1200 pixel (150-300 KB)
+function rimpicciolisciFoto(file, lato = 1200, qualita = 0.82) {
+    return new Promise((ok, ko) => {
+        const img = new Image();
+        const src = URL.createObjectURL(file);
+        img.onload = () => {
+            const scala = Math.min(1, lato / Math.max(img.naturalWidth, img.naturalHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.naturalWidth * scala);
+            canvas.height = Math.round(img.naturalHeight * scala);
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(src);
+            canvas.toBlob(b => b ? ok(b) : ko(new Error("Foto non leggibile")), "image/jpeg", qualita);
+        };
+        img.onerror = () => { URL.revokeObjectURL(src); ko(new Error("Formato della foto non supportato")); };
+        img.src = src;
+    });
+}
+
+// Metto la foto appena caricata direttamente nella memoria del telefono: niente download da Supabase
+async function salvaFotoSulTelefono(url, blob) {
+    if (!("caches" in window)) return;
+    try {
+        const headers = new Headers({ "Content-Type": blob.type || "image/jpeg" });
+        headers.set("x-salvata-il", String(Date.now()));
+        headers.set("last-modified", new Date().toUTCString());
+        const cache = await caches.open("gewoodart-foto");
+        await cache.put(url.split("?")[0], new Response(blob, { status: 200, statusText: "OK", headers }));
+    } catch (e) {}
+}
+
+async function caricaFotoLavoro(db, cartella, id, file) {
+    const blob = await rimpicciolisciFoto(file);
+    const percorso = `${cartella}/${id}.jpg`;
+    const bucket = db.storage.from("Immagini");
+    let { error } = await bucket.upload(percorso, blob, { upsert: true, contentType: "image/jpeg" });
+    if (error) {
+        // Come per le colorazioni: se la sostituzione non è permessa, tolgo la vecchia e ricarico
+        const { data: vecchia } = await bucket.download(percorso);
+        await bucket.remove([percorso]);
+        ({ error } = await bucket.upload(percorso, blob, { contentType: "image/jpeg" }));
+        if (error && vecchia) await bucket.upload(percorso, vecchia, { contentType: "image/jpeg" });
+    }
+    if (error) throw error;
+    const url = urlFotoLavoro(cartella, id);
+    await salvaFotoSulTelefono(url, blob);
+    return url;
+}
+
+async function eliminaFotoLavoro(db, cartella, id) {
+    const { error } = await db.storage.from("Immagini").remove([`${cartella}/${id}.jpg`]);
+    if (!error) await dimenticaFotoSalvata(urlFotoLavoro(cartella, id));
+    return error;
+}
+
+// La riga d'ordine sta per sparire: se era pagata, la sua foto passa alla vendita
+// (copia fatta dentro Supabase, non consuma download); poi tolgo la foto dell'ordine.
+async function passaFotoAllaVendita(db, riga, destinatario) {
+    try {
+        if (riga.pagato) {
+            const { data } = await db
+                .from("vendite")
+                .select("id")
+                .eq("colorazioneid", riga.colorazioneid)
+                .eq("destinatario", destinatario)
+                .order("data", { ascending: false })
+                .limit(1);
+            if (data && data.length) {
+                await db.storage.from("Immagini").copy(`ordini/${riga.id}.jpg`, `vendite/${data[0].id}.jpg`);
+            }
+        }
+        await eliminaFotoLavoro(db, "ordini", riga.id);
+    } catch (e) {
+        console.warn("Foto del lavoro non spostata:", e);
+    }
+}
+
+// Scarica una foto: su iPhone si apre la condivisione («Salva immagine»), altrove parte il download
+async function scaricaFotoDa(url, nome) {
+    let file;
+    try {
+        const res = await fetch(url.split("?")[0], { mode: "cors", credentials: "omit" });
+        if (!res.ok) throw new Error(res.status);
+        const blob = await res.blob();
+        file = new File([blob], nome, { type: blob.type || "image/jpeg" });
+    } catch (e) {
+        alert("Non riesco a scaricare la foto. Controlla la connessione.");
+        return;
+    }
+    const suIPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (suIPhone && navigator.canShare?.({ files: [file] })) {
+        try {
+            await navigator.share({ files: [file] });
+            return;
+        } catch (e) {
+            if (e.name === "AbortError") return;
+        }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 // Magazzino: ogni vendita toglie un pezzo, ogni vendita annullata lo rimette.
