@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=3" defer></script>
+    <script src="app.js?v=4" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -115,6 +115,7 @@
 
         function riempiFiltro(id, valori) {
             const sel = document.getElementById(id);
+            const scelto = sel.value;
             sel.length = 1;
             [...new Set(valori.filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")).forEach(v => {
                 const opt = document.createElement("option");
@@ -122,6 +123,8 @@
                 opt.textContent = v;
                 sel.appendChild(opt);
             });
+            sel.value = scelto;
+            if (sel.value !== scelto) sel.value = "";
         }
 
         function mostraTabella() {

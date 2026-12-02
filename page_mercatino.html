@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=3" defer></script>
+    <script src="app.js?v=4" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -24,7 +24,7 @@
 <main class="page">
     <div class="filters">
         <input type="text" id="nome_mercatino" class="full" placeholder="Nome del mercatino (es. Mercatino Camisano)"
-               onchange="salvaNome()" aria-label="Nome del mercatino">
+               onchange="salvaNome()" aria-label="Nome del mercatino" data-no-ricorda>
         <select id="f_prodotto" onchange="mostra()" aria-label="Prodotto">
             <option value="">Tutti i prodotti</option>
         </select>

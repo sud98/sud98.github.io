@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=3" defer></script>
+    <script src="app.js?v=4" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -41,7 +41,7 @@
         <div class="mini-stat"><span>Incasso</span><strong id="s_incasso">…</strong></div>
         <div class="mini-stat"><span>Prezzo medio</span><strong id="s_medio">…</strong></div>
     </div>
-    <div class="tabs four" role="tablist">
+    <div class="tabs four" role="tablist" data-ricorda="vista">
         <button class="tab active" data-vista="prodotti" onclick="cambiaVista(this)">Prodotti</button>
         <button class="tab" data-vista="mesi" onclick="cambiaVista(this)">Mesi</button>
         <button class="tab" data-vista="temi" onclick="cambiaVista(this)">Temi</button>

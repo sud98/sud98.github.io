@@ -108,3 +108,89 @@ function negoziOrdinati(acquisti) {
     }
     return [...perChiave.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "it")).map(x => x.nome);
 }
+
+// ---------- Filtri ricordati ----------
+// Le caselle dentro .filters (e le schede .tabs con data-ricorda) restano salvate su questo
+// telefono, pagina per pagina. Il pulsante «× Togli filtri» le riporta come all'inizio.
+// data-ricorda="filtro" sulle schede = anche loro si azzerano; "vista" = si ricordano soltanto.
+// data-no-ricorda su una casella = non toccarla.
+document.addEventListener("DOMContentLoaded", () => {
+    const box = document.querySelector(".filters");
+    const schede = document.querySelector(".tabs[data-ricorda]");
+    if (!box && !schede) return;
+
+    const chiave = "filtri:" + (location.pathname.split("/").pop() || "index.html");
+    const campi = box ? [...box.querySelectorAll("input, select")].filter(c => c.id && !c.hasAttribute("data-no-ricorda")) : [];
+    const iniziali = new Map(campi.map(c => [c, c.value]));
+    const schedaIniziale = schede?.querySelector(".tab.active");
+    const schedeSonoFiltro = schede?.dataset.ricorda === "filtro";
+    const inAttesa = new Map();     // menu le cui voci arrivano dopo da Supabase
+    const evento = c => (c.tagName === "SELECT" || c.type === "date") ? "change" : "input";
+
+    let salvati = {};
+    try { salvati = JSON.parse(localStorage.getItem(chiave)) || {}; } catch (e) {}
+
+    const pulsante = document.createElement("button");
+    pulsante.type = "button";
+    pulsante.className = "togli-filtri";
+    pulsante.textContent = "× Togli filtri";
+    pulsante.hidden = true;
+    (box || schede).insertAdjacentElement("afterend", pulsante);
+
+    const valore = c => inAttesa.has(c) ? inAttesa.get(c) : c.value;
+
+    function salva() {
+        const dati = {};
+        for (const c of campi) dati[c.id] = valore(c);
+        const attiva = schede?.querySelector(".tab.active");
+        if (attiva) dati._scheda = attiva.dataset.vista;
+        try { localStorage.setItem(chiave, JSON.stringify(dati)); } catch (e) {}
+        aggiornaPulsante();
+    }
+
+    function aggiornaPulsante() {
+        const attivi = campi.some(c => valore(c) !== iniziali.get(c)) ||
+            (schedeSonoFiltro && schede.querySelector(".tab.active") !== schedaIniziale);
+        pulsante.hidden = !attivi;
+    }
+
+    // Rimetto i valori salvati
+    for (const c of campi) {
+        const v = salvati[c.id];
+        if (v == null || v === c.value) continue;
+        if (c.tagName === "SELECT" && ![...c.options].some(o => o.value === v)) {
+            inAttesa.set(c, v);
+            const osserva = new MutationObserver(() => {
+                if (!inAttesa.has(c)) return osserva.disconnect();
+                if (![...c.options].some(o => o.value === v)) return;
+                osserva.disconnect();
+                inAttesa.delete(c);
+                c.value = v;
+                c.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            osserva.observe(c, { childList: true });
+        } else {
+            c.value = v;
+        }
+    }
+    if (schede && salvati._scheda) {
+        const scheda = schede.querySelector(`.tab[data-vista="${salvati._scheda}"]`);
+        if (scheda && !scheda.classList.contains("active")) scheda.click();
+    }
+    aggiornaPulsante();
+
+    box?.addEventListener("input", salva);
+    box?.addEventListener("change", salva);
+    schede?.addEventListener("click", () => setTimeout(salva));
+
+    pulsante.addEventListener("click", () => {
+        inAttesa.clear();
+        for (const c of campi) {
+            if (c.value === iniziali.get(c)) continue;
+            c.value = iniziali.get(c);
+            c.dispatchEvent(new Event(evento(c), { bubbles: true }));
+        }
+        if (schedeSonoFiltro && schedaIniziale && !schedaIniziale.classList.contains("active")) schedaIniziale.click();
+        salva();
+    });
+});

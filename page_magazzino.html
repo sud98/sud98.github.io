@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=3" defer></script>
+    <script src="app.js?v=4" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="app-list">
@@ -22,7 +22,7 @@
     <h1>Magazzino</h1>
 </header>
 <main class="page">
-    <div class="tabs" role="tablist">
+    <div class="tabs" role="tablist" data-ricorda="filtro">
         <button class="tab active" data-vista="tutti" onclick="cambiaVista(this)">Tutti</button>
         <button class="tab" data-vista="disponibili" onclick="cambiaVista(this)">In casa</button>
         <button class="tab" data-vista="esauriti" onclick="cambiaVista(this)">Esauriti</button>

@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=3" defer></script>
+    <script src="app.js?v=4" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
@@ -42,6 +42,7 @@
             <label for="f_testo">Cerca nella descrizione</label>
             <input type="search" id="f_testo" placeholder="es. zucchetta" oninput="aggiorna()">
         </div>
+        <button type="button" class="togli-filtri" id="btnTogliFiltri" onclick="togliFiltri()" hidden>× Togli filtri</button>
     </section>
 
     <section class="card card-pad form">
@@ -116,6 +117,31 @@
         prodotti = p;
         coloriPer = {};
         for (const col of c) (coloriPer[col.prodottoid] ||= []).push(col);
+        leggiFiltri();
+        aggiorna();
+    }
+
+    // I filtri restano salvati su questo telefono
+    function salvaFiltri() {
+        const testo = document.getElementById("f_testo").value;
+        try {
+            localStorage.setItem("brochure_filtri", JSON.stringify({
+                prodotto: [...scelte.prodotto], tipologia: [...scelte.tipologia], tema: [...scelte.tema], testo
+            }));
+        } catch (e) {}
+        document.getElementById("btnTogliFiltri").hidden =
+            !(scelte.prodotto.size || scelte.tipologia.size || scelte.tema.size || testo.trim());
+    }
+    function leggiFiltri() {
+        try {
+            const f = JSON.parse(localStorage.getItem("brochure_filtri") || "{}");
+            for (const k of ["prodotto", "tipologia", "tema"]) for (const v of f[k] || []) scelte[k].add(v);
+            if (f.testo) document.getElementById("f_testo").value = f.testo;
+        } catch (e) {}
+    }
+    function togliFiltri() {
+        for (const k of ["prodotto", "tipologia", "tema"]) scelte[k].clear();
+        document.getElementById("f_testo").value = "";
         aggiorna();
     }
 
@@ -168,6 +194,7 @@
 
         chips("f_tema", conta(prodotti.filter(p => !scelte.prodotto.size || scelte.prodotto.has(p.prodotto)), "tema"), scelte.tema);
         mostraAnteprima();
+        salvaFiltri();
     }
 
     function mostraAnteprima() {
