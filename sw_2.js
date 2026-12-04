@@ -10,6 +10,10 @@ const FOTO_URL = "https://ixarnqyrsonhshkctcki.supabase.co/storage/v1/object/pub
 // Ogni quanto chiedere a Supabase se una foto salvata è cambiata (risposta "304" = 0 byte)
 const CONTROLLO_FOTO_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Memorie da non cancellare quando esce una versione nuova dell'app:
+// le foto, il modello del riconoscimento (~25 MB) e i numeri già calcolati dal catalogo
+const TIENI = [CACHE, FOTO_CACHE, "transformers-cache", "gewoodart-riconosci"];
+
 const FILES = [
     "./",
     "./index.html",
@@ -29,7 +33,7 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
     event.waitUntil(
-        caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== FOTO_CACHE).map(k => caches.delete(k))))
+        caches.keys().then(keys => Promise.all(keys.filter(k => !TIENI.includes(k)).map(k => caches.delete(k))))
     );
     self.clients.claim();
 });

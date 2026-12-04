@@ -920,3 +920,18 @@ img.foto-lavoro { cursor: zoom-in; }
     border-radius: 10px; background: var(--surface-2);
 }
 .foto-lavoro-modal .modal-buttons .btn { padding-left: 6px; padding-right: 6px; }
+
+/* ---------- Ho prodotto: riconoscimento da foto ---------- */
+.riconosci-box {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px; margin-bottom: 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.riconosci-box > .btn { width: 100%; }
+.riconosci-box .hint { margin: 0; }
+.proposte { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; border-top: 1px solid var(--border); }
+.proposte[hidden] { display: none; }
+.proposte > img { width: 100%; max-height: 160px; object-fit: contain; border-radius: 10px; background: var(--surface-2); }
+.proposte-lista { display: flex; flex-direction: column; gap: 8px; }
+.proposte .mercato-grid { padding: 0; }
+.mercato-item b .qta { display: inline; margin: 0; font: inherit; color: inherit; }

@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Ho prodotto · GE WoodArt</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=7" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="app-list">
+<header class="app-header">
+    <a class="icon-btn" href="page_magazzino.html" aria-label="Torna al magazzino"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <h1>Ho prodotto</h1>
+</header>
+<main class="page">
+    <div class="filters">
+        <select id="f_prodotto" onchange="mostra()" aria-label="Prodotto">
+            <option value="">Tutti i prodotti</option>
+        </select>
+        <input type="text" id="f_testo" placeholder="Cerca..." oninput="mostra()">
+    </div>
+
+    <div class="riconosci-box">
+        <button type="button" class="btn btn-primary" id="btnRiconosci" onclick="scattaFoto()">📷 Riconosci da foto</button>
+        <p class="hint" id="statoRiconosci">Fotografa un pezzo alla volta (un paio di orecchini = un pezzo), meglio su fondo chiaro. Se scegli prima il prodotto qui sopra, sbaglia molto meno.</p>
+        <div id="proposte" class="proposte" hidden>
+            <img id="fotoScattata" alt="Foto scattata">
+            <div class="proposte-lista">
+                <strong>Sembra:</strong>
+                <div class="bro-grid mercato-grid" id="proposteGriglia"></div>
+                <p class="hint">Non è tra questi? Toccalo nella griglia qui sotto: la prossima volta lo riconosco meglio.</p>
+                <button type="button" class="btn btn-secondary" onclick="chiudiProposte()">Lascia stare questa foto</button>
+            </div>
+        </div>
+    </div>
+
+    <p class="hint">Oppure tocca la foto di quello che hai fatto: aggiunge un pezzo al magazzino. Sbagliato? Premi «Annulla ultima».</p>
+    <div class="table-wrap">
+        <div class="bro-grid mercato-grid" id="griglia"><p>Caricamento…</p></div>
+    </div>
+</main>
+<footer class="action-bar">
+    <div class="action-bar-inner mercato-barra">
+        <div class="mercato-totale">
+            <span>Aggiunti adesso</span>
+            <strong id="t_totale">0 pezzi</strong>
+        </div>
+        <button class="btn btn-secondary" id="btnAnnulla" onclick="annullaUltima()" disabled>Annulla ultima</button>
+    </div>
+</footer>
+<input type="file" id="fileFoto" accept="image/*" hidden onchange="fotoScelta(this)">
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+    const client = supabase.createClient(
+        "https://ixarnqyrsonhshkctcki.supabase.co",
+        "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+    );
+
+    let articoli = [];          // una scheda per ogni colorazione con foto
+    const fatte = [];           // aggiunte di questa visita, per «Annulla ultima»
+    let occupato = false;
+
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    const bello = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : "";
+
+    async function carica() {
+        const [{ data: col, error: e1 }, { data: prod, error: e2 }, { data: mag, error: e3 }] = await Promise.all([
+            client.from("colorazioni").select("id, prodottoid, descrizione, percorsoimmagine").order("id"),
+            client.from("prodotti").select("id, prodotto, descrizione"),
+            client.from("magazzino").select("id, quantita")
+        ]);
+        if (e1 || e2 || e3) {
+            console.error(e1 || e2 || e3);
+            document.getElementById("griglia").innerHTML = "<p>Errore nel caricamento</p>";
+            return;
+        }
+        const prodotti = {};
+        for (const p of prod) prodotti[p.id] = p;
+        const quantita = {};
+        for (const m of mag) quantita[m.id] = m.quantita ?? 0;
+
+        articoli = col.filter(c => c.percorsoimmagine).map(c => {
+            const p = prodotti[c.prodottoid] || {};
+            return {
+                id: c.id,
+                foto: c.percorsoimmagine,
+                tipo: p.prodotto || "",
+                nome: [p.descrizione, c.descrizione].filter(Boolean).join(" · ") || c.id,
+                qta: quantita[c.id] ?? 0
+            };
+        });
+
+        const sel = document.getElementById("f_prodotto");
+        [...new Set(articoli.map(a => a.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")).forEach(t => {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = bello(t);
+            sel.appendChild(opt);
+        });
+        mostra();
+    }
+
+    function visibili() {
+        const tipo = document.getElementById("f_prodotto").value;
+        const testo = document.getElementById("f_testo").value.trim().toLowerCase();
+        return articoli
+            .filter(a => !tipo || a.tipo === tipo)
+            .filter(a => !testo || a.nome.toLowerCase().includes(testo) || a.id.toLowerCase().includes(testo));
+    }
+
+    const scheda = a => `
+        <button type="button" class="bro-item mercato-item" data-id="${esc(a.id)}" onclick="aggiungi('${a.id}', this)">
+            <img src="${a.foto}" alt="" loading="lazy">
+            <span>${esc(a.nome)}</span>
+            <b>In casa: <span class="qta">${a.qta}</span></b>
+        </button>`;
+
+    function mostra() {
+        const lista = visibili();
+        document.getElementById("griglia").innerHTML = lista.length ? lista.map(scheda).join("") : "<p>Nessun prodotto.</p>";
+    }
+
+    // +1 (o -1 per «Annulla ultima») letto e scritto su Supabase, così vale anche se l'altro telefono ha appena cambiato
+    async function cambiaQuantita(a, delta) {
+        const { data, error: e1 } = await client.from("magazzino").select("quantita").eq("id", a.id).maybeSingle();
+        if (e1) throw e1;
+        const nuova = (data?.quantita ?? 0) + delta;
+        const { error } = await client.from("magazzino").upsert({ id: a.id, quantita: nuova, percorsoimmagine: a.foto });
+        if (error) throw error;
+        a.qta = nuova;
+        document.querySelectorAll(`[data-id="${CSS.escape(a.id)}"] .qta`).forEach(el => el.textContent = nuova);
+    }
+
+    async function aggiungi(id, el) {
+        if (occupato) return;            // niente doppi tocchi
+        const a = articoli.find(x => x.id === id);
+        if (!a) return;
+        occupato = true;
+        el?.classList.add("in-corso");
+        try {
+            await cambiaQuantita(a, 1);
+            // se c'era una foto in attesa, diventa un esempio in più per questa colorazione
+            const esempio = inAttesa ? await salvaEsempio(id, inAttesa) : false;
+            fatte.push({ articolo: a, esempio });
+            chiudiProposte();
+            el?.classList.add("venduto");
+            setTimeout(() => el?.classList.remove("venduto"), 700);
+            avviso(`+1 ${a.nome} (in casa: ${a.qta})`);
+            aggiornaTotale();
+        } catch (e) {
+            console.error(e);
+            alert("Non salvato: " + (e.message || e));
+        } finally {
+            el?.classList.remove("in-corso");
+            occupato = false;
+        }
+    }
+
+    async function annullaUltima() {
+        const ultima = fatte[fatte.length - 1];
+        if (!ultima || occupato) return;
+        if (!confirm(`Tolgo un pezzo di «${ultima.articolo.nome}»?`)) return;
+        occupato = true;
+        try {
+            await cambiaQuantita(ultima.articolo, -1);
+            if (ultima.esempio) await togliUltimoEsempio(ultima.articolo.id);
+            fatte.pop();
+            avviso("Annullato");
+            aggiornaTotale();
+        } catch (e) {
+            alert("Non riesco ad annullare: " + (e.message || e));
+        } finally {
+            occupato = false;
+        }
+    }
+
+    function aggiornaTotale() {
+        document.getElementById("t_totale").textContent = `${fatte.length} ${fatte.length === 1 ? "pezzo" : "pezzi"}`;
+        document.getElementById("btnAnnulla").disabled = !fatte.length;
+    }
+
+    let timerAvviso;
+    function avviso(testo) {
+        const t = document.getElementById("toast");
+        t.textContent = testo;
+        t.classList.add("visibile");
+        clearTimeout(timerAvviso);
+        timerAvviso = setTimeout(() => t.classList.remove("visibile"), 2200);
+    }
+
+    // ================= Riconoscimento da foto =================
+    // Tutto gira sul telefono: un modello pubblico (DINOv2 piccolo, ~24 MB, scaricato una volta sola)
+    // trasforma ogni foto in 384 numeri che ne descrivono forma e aspetto; in più confronto i colori,
+    // che il modello da solo distingue poco. Nessuna foto esce dal telefono.
+    const MEMORIA = "gewoodart-riconosci";     // dove salvo i numeri calcolati (sul telefono)
+    const PESO_COLORE = 0.45;                  // quanto conta il colore rispetto alla forma
+    const MAX_ESEMPI = 8;                      // foto confermate tenute per ogni colorazione
+
+    let modello = null;                        // { T, estrai }
+    let catalogo = null;                       // id -> { v: versione foto, e: [384], h: [colori] }
+    let esempi = null;                         // id -> [{ e, h }, ...] dalle foto che hai confermato
+    const controllati = new Set();             // foto del catalogo già controllate in questa visita
+    let inAttesa = null;                       // numeri dell'ultima foto scattata, finché non scegli
+
+    function stato(testo) { document.getElementById("statoRiconosci").textContent = testo; }
+
+    async function leggiMemoria(nome) {
+        try {
+            const r = await (await caches.open(MEMORIA)).match("/" + nome + ".json");
+            return r ? await r.json() : {};
+        } catch (e) { return {}; }
+    }
+    async function scriviMemoria(nome, dati) {
+        try {
+            await (await caches.open(MEMORIA)).put("/" + nome + ".json",
+                new Response(JSON.stringify(dati), { headers: { "Content-Type": "application/json" } }));
+        } catch (e) { console.warn("Memoria non salvata:", e); }
+    }
+
+    async function caricaModello() {
+        if (modello) return modello;
+        stato("Preparo il riconoscimento (solo la prima volta scarica circa 25 MB)…");
+        const T = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2");
+        const estrai = await T.pipeline("image-feature-extraction", "Xenova/dinov2-small", {
+            dtype: "q8",
+            progress_callback: p => {
+                if (p.status === "progress" && /\.onnx$/.test(p.file || "")) stato(`Scarico il riconoscimento… ${Math.round(p.progress)}%`);
+            }
+        });
+        modello = { T, estrai };
+        return modello;
+    }
+
+    // Immagine -> { e: 384 numeri (forma/aspetto), h: istogramma dei colori }
+    async function descrivi(blob) {
+        const bitmap = await createImageBitmap(blob);
+        const lato = 448;
+        const s = Math.min(1, lato / Math.max(bitmap.width, bitmap.height));
+        const cv = document.createElement("canvas");
+        cv.width = Math.round(bitmap.width * s);
+        cv.height = Math.round(bitmap.height * s);
+        const g = cv.getContext("2d", { willReadFrequently: true });
+        g.drawImage(bitmap, 0, 0, cv.width, cv.height);
+        bitmap.close?.();
+
+        const piccola = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.9));
+        const { T, estrai } = await caricaModello();
+        const out = await estrai(await T.RawImage.fromBlob(piccola));
+        const v = Array.from(out.data.slice(0, 384));            // token "riassunto" dell'immagine
+        const n = Math.hypot(...v) || 1;
+        return { e: v.map(x => +(x / n).toFixed(4)), h: istogrammaColori(g, cv.width, cv.height) };
+    }
+
+    // 12 tinte + 3 grigi (scuro, medio, chiaro); salto il fondo quasi bianco e guardo la parte centrale
+    function istogrammaColori(g, w, h) {
+        const x0 = Math.round(w * 0.15), y0 = Math.round(h * 0.15);
+        const dati = g.getImageData(x0, y0, w - 2 * x0, h - 2 * y0).data;
+        const bins = new Array(15).fill(0);
+        for (let i = 0; i < dati.length; i += 16) {             // un pixel ogni 4: basta e avanza
+            const r = dati[i] / 255, gg = dati[i + 1] / 255, b = dati[i + 2] / 255;
+            const max = Math.max(r, gg, b), min = Math.min(r, gg, b), d = max - min;
+            const sat = max ? d / max : 0;
+            if (max > 0.88 && sat < 0.12) continue;             // fondo chiaro
+            if (sat < 0.2) { bins[12 + Math.min(2, Math.floor(max * 3))] += 1; continue; }
+            let hue = max === r ? ((gg - b) / d) % 6 : max === gg ? (b - r) / d + 2 : (r - gg) / d + 4;
+            hue = (hue * 60 + 360) % 360;
+            bins[Math.floor(hue / 30) % 12] += sat;
+        }
+        const tot = bins.reduce((s, x) => s + x, 0) || 1;
+        return bins.map(x => +(x / tot).toFixed(4));
+    }
+
+    const coseno = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+    const intersezione = (a, b) => a.reduce((s, x, i) => s + Math.min(x, b[i]), 0);
+    function somiglianza(f, g) {
+        const forma = Math.max(0, (coseno(f.e, g.e) - 0.5) / 0.5);   // 0..1
+        return (1 - PESO_COLORE) * forma + PESO_COLORE * intersezione(f.h, g.h);
+    }
+
+    // Calcolo (o ricontrollo) i numeri delle foto del catalogo che servono; le foto arrivano dalla memoria del telefono
+    async function preparaCatalogo(lista) {
+        if (!catalogo) catalogo = await leggiMemoria("catalogo");
+        const daFare = lista.filter(a => !controllati.has(a.id));
+        let cambiati = 0;
+        for (let i = 0; i < daFare.length; i++) {
+            const a = daFare[i];
+            try {
+                const res = await fetch(a.foto.split("?")[0], { mode: "cors", credentials: "omit" });
+                if (!res.ok) throw new Error(res.status);
+                const versione = res.headers.get("x-salvata-il") || res.headers.get("last-modified") || res.headers.get("etag") || "";
+                if (!catalogo[a.id] || catalogo[a.id].v !== versione) {
+                    stato(`Studio il catalogo… ${i + 1} di ${daFare.length} (solo la prima volta)`);
+                    catalogo[a.id] = { v: versione, ...(await descrivi(await res.blob())) };
+                    cambiati++;
+                    if (cambiati % 15 === 0) await scriviMemoria("catalogo", catalogo);   // se chiudi, riparte da qui
+                }
+                controllati.add(a.id);
+            } catch (e) {
+                console.warn("Foto del catalogo non letta:", a.id, e);
+            }
+        }
+        if (cambiati) await scriviMemoria("catalogo", catalogo);
+    }
+
+    function scattaFoto() {
+        const input = document.getElementById("fileFoto");
+        input.value = "";
+        input.click();
+    }
+
+    async function fotoScelta(input) {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        const btn = document.getElementById("btnRiconosci");
+        btn.disabled = true;
+        chiudiProposte();
+        try {
+            const candidati = visibili();
+            if (!candidati.length) throw new Error("Nessun prodotto da confrontare con questi filtri.");
+            await caricaModello();
+            if (!esempi) esempi = await leggiMemoria("esempi");
+            await preparaCatalogo(candidati);
+            stato("Guardo la foto…");
+            const foto = await descrivi(file);
+
+            const classifica = candidati
+                .filter(a => catalogo[a.id])
+                .map(a => {
+                    const modelli = [catalogo[a.id], ...(esempi[a.id] || [])];
+                    return { a, punti: Math.max(...modelli.map(m => somiglianza(foto, m))) };
+                })
+                .sort((x, y) => y.punti - x.punti)
+                .slice(0, 3);
+
+            inAttesa = foto;
+            document.getElementById("fotoScattata").src = URL.createObjectURL(file);
+            document.getElementById("proposteGriglia").innerHTML = classifica.map(c => scheda(c.a)).join("");
+            document.getElementById("proposte").hidden = false;
+            document.getElementById("proposte").scrollIntoView({ behavior: "smooth", block: "start" });
+            stato("Tocca quello giusto per aggiungerlo al magazzino.");
+        } catch (e) {
+            console.error(e);
+            stato("Riconoscimento non riuscito: " + (e.message || e));
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function chiudiProposte() {
+        inAttesa = null;
+        const box = document.getElementById("proposte");
+        if (!box.hidden) {
+            box.hidden = true;
+            const img = document.getElementById("fotoScattata");
+            if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+            img.removeAttribute("src");
+        }
+    }
+
+    // La foto che hai confermato diventa un esempio: col tempo riconosce le tue foto, con la tua luce
+    async function salvaEsempio(id, foto) {
+        if (!esempi) esempi = await leggiMemoria("esempi");
+        const lista = esempi[id] || (esempi[id] = []);
+        lista.push(foto);
+        if (lista.length > MAX_ESEMPI) lista.shift();
+        await scriviMemoria("esempi", esempi);
+        return true;
+    }
+
+    async function togliUltimoEsempio(id) {
+        if (!esempi?.[id]?.length) return;
+        esempi[id].pop();
+        if (!esempi[id].length) delete esempi[id];
+        await scriviMemoria("esempi", esempi);
+    }
+
+    window.onload = carica;
+</script>
+</body>
+</html>
