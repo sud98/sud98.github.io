@@ -92,6 +92,8 @@
                 { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 
             stato.textContent = "Fatto ✓ — " + riepilogo.join(" · ");
+            // per il promemoria sulla home
+            try { localStorage.setItem("ultimo_backup", oggi); } catch (e) {}
             if (suIPhone) {
                 btn.textContent = "Salva il file";
                 stato.textContent += ". Premi «Salva il file» e scegli «Salva su File» o OneDrive.";

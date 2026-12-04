@@ -59,7 +59,7 @@
         </a>
         <a href="page_backup.html" class="tile">
             <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg>
-            <span>Backup<small>Tutti i dati in Excel</small></span>
+            <span>Backup<small id="avviso_backup">Tutti i dati in Excel</small></span>
         </a>
         <a href="page_magazzino.html" class="tile">
             <svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5v11H3zM7 20v-7h10v7M7 16h10"/></svg>
@@ -72,6 +72,22 @@
     </div>
 </main>
 <script>
+    // Promemoria backup: la data la salva la pagina Backup su questo telefono
+    // (dopo DOMContentLoaded, quando app.js con giorniA è già caricato)
+    document.addEventListener("DOMContentLoaded", function () {
+        let ultimo = null;
+        try { ultimo = localStorage.getItem("ultimo_backup"); } catch (e) {}
+        const el = document.getElementById("avviso_backup");
+        if (!ultimo) {
+            el.textContent = "Mai fatto su questo telefono";
+            el.className = "avviso scaduto";
+            return;
+        }
+        const giorni = -giorniA(ultimo);
+        el.textContent = giorni <= 0 ? "Ultimo: oggi" : giorni === 1 ? "Ultimo: ieri" : `Ultimo: ${giorni} giorni fa`;
+        if (giorni > 30) el.className = "avviso scaduto";
+    });
+
     // Avviso sulla casella Ordini: quanti sono scaduti o scadono entro 3 giorni
     window.addEventListener("load", async () => {
         try {

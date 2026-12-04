@@ -126,13 +126,14 @@
                 if (avviso) tr.classList.add(avviso.classe);
 
                 tr.innerHTML = `
-                    <td>${row.destinatario}</td>
+                    <td>${String(row.destinatario ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td>
                     <td>${row.scadenza_consegna}${avviso ? `<div class="scad ${avviso.classe}">${avviso.testo}</div>` : ""}</td>
                     <td><span class="${classeStato}">${testo_stato}</span></td>
-                    <td class="flag-btn ${row.pagato ? 'flag-true' : 'flag-false'}"
-                    onclick="togglePagato('${row.id}', ${row.pagato}, '${row.destinatario}')">
+                    <td class="flag-btn ${row.pagato ? 'flag-true' : 'flag-false'}">
                     ${row.pagato ? '✔' : '✘'} </td>
                 `;
+                // Collegato qui e non nel testo: un nome con l'apostrofo (es. "D'Angelo") non blocca più il pulsante
+                tr.querySelector(".flag-btn").onclick = () => togglePagato(row.id, row.pagato, row.destinatario);
 
                 tbody.appendChild(tr);
             });
@@ -195,15 +196,16 @@
     }
 
     async function rimuoviVendita(colorazioneid, prezzo, destinatarioOrdine) {
-        // Trova la vendita più recente
-        const { data } = await db
-            .from("vendite")
-            .select("*")
-            .eq("colorazioneid", colorazioneid)
-            .eq("destinatario", destinatarioOrdine)
-            .eq("prezzo", prezzo)
-            .order("data", { ascending: false })
-            .limit(1);
+        // Trova la vendita più recente; se col prezzo non c'è (prezzo cambiato in passato), riprovo senza
+        let data = null;
+        for (const conPrezzo of [true, false]) {
+            let q = db.from("vendite").select("id")
+                .eq("colorazioneid", colorazioneid)
+                .eq("destinatario", destinatarioOrdine);
+            if (conPrezzo) q = q.eq("prezzo", prezzo);
+            ({ data } = await q.order("data", { ascending: false }).limit(1));
+            if (data && data.length) break;
+        }
 
         if (data && data.length > 0) {
             await db.from("vendite").delete().eq("id", data[0].id);

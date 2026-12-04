@@ -42,9 +42,9 @@
         <table id="table_dettaglio">
             <thead>
                 <tr>
+                    <th>Immagine</th>
                     <th>Prodotto</th>
                     <th>Prezzo</th>
-                    <th>Immagine</th>
                     <th>Preparato</th>
                     <th>Consegnato</th>
                     <th>Pagato</th>
@@ -104,6 +104,7 @@
     const versioneFoto = {};  // id riga -> numero, per mostrare subito la foto appena cambiata
     let fotoAperta = null;    // riga di cui è aperta la foto grande
     let rigaPerFoto = null;   // riga a cui sto aggiungendo la foto
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
 
     window.onload = () => {
@@ -135,6 +136,9 @@
             return;
         }
 
+        const prima = destinatarioOrdine;
+        if (campo === "destinatario" && valore === prima) return;
+
         const { error } = await db
             .from("ordini")
             .update({ [campo]: valore })
@@ -146,20 +150,27 @@
             return;
         }
 
-        if (campo === "destinatario") destinatarioOrdine = valore;
+        if (campo === "destinatario") {
+            destinatarioOrdine = valore;
+            // Le vendite già create da questo ordine prendono il nome nuovo
+            for (const r of righeCache.filter(r => r.pagato)) {
+                const vendita = await trovaVendita(r.colorazioneid, prima, r.prezzo);
+                if (vendita) await db.from("vendite").update({ destinatario: valore }).eq("id", vendita.id);
+            }
+        }
         avviso.textContent = "Salvato ✓";
         setTimeout(() => { avviso.textContent = ""; }, 2000);
     }
 
     async function loadDettaglio() {
-        checkStatoOrdine();
         const { data } = await db
             .from("ordine_dettaglio")
             .select("*")
             .eq("ordineid", ordineID);
 
-        righeCache = data;
+        righeCache = data || [];
         renderDettaglio();
+        aggiornaStatoOrdine(righeCache);
     }
 
     async function renderDettaglio() {
@@ -200,17 +211,18 @@
                 evidenziaRiga(tr);
             };
 
+            // Ai pulsanti passo solo l'id della riga: testi con l'apostrofo (es. "Insegna dell'Anna") non rompono più niente
             tr.innerHTML = `
-                <td ondblclick="apriNota('${row.id}','${row.nota}')">
-                    ${row.colorazioneid}
+                <td class="img-cell" data-foto-riga="${row.id}">${imgTag}</td>
+
+                <td ondblclick="apriNota('${row.id}')">
+                    ${esc(row.colorazioneid)}
                 </td>
 
-                <td contenteditable="true" 
+                <td contenteditable="true"
                     onblur="updatePrezzo('${row.id}', this.innerText)">
                     ${row.prezzo}
                 </td>
-
-                <td class="img-cell" data-foto-riga="${row.id}">${imgTag}</td>
 
                 <td class="flag-btn ${row.preparato ? 'flag-true' : 'flag-false'}"
                     onclick="togglePreparato('${row.id}', ${row.preparato})">
@@ -223,7 +235,7 @@
                 </td>
 
                 <td class="flag-btn ${row.pagato ? 'flag-true' : 'flag-false'}"
-                    onclick="togglePagato('${row.id}', ${row.pagato}, '${row.colorazioneid}', ${row.prezzo})">
+                    onclick="togglePagato('${row.id}')">
                     ${row.pagato ? '✔' : '✘'}
                 </td>
             `;
@@ -285,9 +297,9 @@
         window.open("https://wa.me/?text=" + encodeURIComponent(testo), "_blank");
     }
 
-    function apriNota(id, nota) {
+    function apriNota(id) {
         rigaNotaSelezionata = id;
-        document.getElementById("notaEditor").value = nota || "";
+        document.getElementById("notaEditor").value = rigaDa(id)?.nota || "";
         document.getElementById("notaModal").style.display = "flex";
     }
 
@@ -376,123 +388,89 @@
     }
 
     async function updatePrezzo(id, value) {
-        const prezzo = parseFloat(value.replace(",", "."));
+        const riga = rigaDa(id);
+        const prezzo = parseFloat(String(value).trim().replace(",", "."));
 
         if (isNaN(prezzo) || prezzo < 0) {
             alert("Prezzo non valido");
+            renderDettaglio();
+            return;
+        }
+        if (!riga || Number(riga.prezzo) === prezzo) return;     // non è cambiato: nessuna scrittura
+
+        const { error } = await db.from("ordine_dettaglio").update({ prezzo }).eq("id", id);
+        if (error) {
+            alert("Prezzo non salvato.");
             loadDettaglio();
             return;
         }
 
-        await db.from("ordine_dettaglio")
-            .update({ prezzo })
-            .eq("id", id);
-
+        // Riga già pagata: aggiorno anche la vendita, così incassi e statistiche restano giusti
+        if (riga.pagato) {
+            const vendita = await trovaVendita(riga.colorazioneid, destinatarioOrdine, riga.prezzo);
+            if (vendita) await db.from("vendite").update({ prezzo }).eq("id", vendita.id);
+        }
         loadDettaglio();
     }
 
+    // La vendita creata quando la riga è stata segnata pagata (la più recente che corrisponde).
+    // Se col prezzo non la trovo (vendite vecchie col prezzo cambiato), riprovo senza.
+    async function trovaVendita(colorazioneid, destinatario, prezzo) {
+        for (const conPrezzo of [true, false]) {
+            let q = db.from("vendite").select("id").eq("colorazioneid", colorazioneid).eq("destinatario", destinatario);
+            if (conPrezzo) q = q.eq("prezzo", prezzo);
+            const { data } = await q.order("data", { ascending: false }).limit(1);
+            if (data && data.length) return data[0];
+        }
+        return null;
+    }
+
     async function togglePreparato(id, currentValue) {
-        const newValue = !currentValue;
-        await db.from("ordine_dettaglio").update({ preparato: newValue }).eq("id", id);
-        
-        //Aggiorno stato ordine
-        const { data: dettagli_ordine } = await db
-                .from("ordine_dettaglio")
-                .select("preparato")
-                .eq("ordineid", ordineID)
+        await db.from("ordine_dettaglio").update({ preparato: !currentValue }).eq("id", id);
         loadDettaglio();
     }
 
     async function toggleConsegnato(id, currentValue) {
         const newValue = !currentValue;
-        if(newValue == true)
-            await db.from("ordine_dettaglio").update({ preparato: newValue }).eq("id", id);
-        await db.from("ordine_dettaglio").update({ consegnato: newValue }).eq("id", id);
-
+        // consegnato implica preparato: una sola scrittura
+        const modifiche = newValue ? { consegnato: true, preparato: true } : { consegnato: false };
+        await db.from("ordine_dettaglio").update(modifiche).eq("id", id);
         loadDettaglio();
     }
 
-    /*async function togglePagato(id, currentValue, colorazioneid, prezzo) {
-        const newValue = !currentValue;
-        await db.from("ordine_dettaglio").update({ pagato: newValue }).eq("id", id);
+    let pagamentoInCorso = false;    // evito doppie vendite con un doppio tocco
+    async function togglePagato(id) {
+        const riga = rigaDa(id);
+        if (!riga || pagamentoInCorso) return;
+        pagamentoInCorso = true;
+        const newValue = !riga.pagato;
 
-        if (newValue === true) {
-            // ✔ CONSEGNATO → INSERISCO VENDITA
-            await inserisciVendita(colorazioneid, prezzo);
-        } else {
-            // ✘ NON CONSEGNATO → RIMUOVO L'ULTIMA VENDITA
-            await rimuoviVendita(colorazioneid, prezzo);
-        }           
-        loadDettaglio();
-    }*/
-
-    async function togglePagato(id, currentValue, colorazioneid, prezzo) {
-        const newValue = !currentValue;
-
-        // 1️⃣ Aggiorno il dettaglio
-        await db
-            .from("ordine_dettaglio")
-            .update({ pagato: newValue })
-            .eq("id", id);
-
-        // 2️⃣ Gestione vendite
-        if (newValue === true) {
-            await inserisciVendita(colorazioneid, prezzo);
-        } else {
-            await rimuoviVendita(colorazioneid, prezzo);
-        }
-
-        // 3️⃣ Controllo se TUTTI i dettagli dell’ordine sono pagati
-        const { data: dettagli, error } = await db
-            .from("ordine_dettaglio")
-            .select("pagato")
-            .eq("ordineid", ordineID);
-
+        const { error } = await db.from("ordine_dettaglio").update({ pagato: newValue }).eq("id", id);
         if (error) {
-            console.error("Errore nel recupero dettagli ordine:", error);
-            return;
+            alert("Errore salvando il pagamento.");
+        } else if (newValue) {
+            await inserisciVendita(riga.colorazioneid, riga.prezzo);
+        } else {
+            await rimuoviVendita(riga.colorazioneid, riga.prezzo);
         }
-
-        // Verifico se tutti sono pagati
-        const tuttiPagati = dettagli.every(d => d.pagato === true);
-        
-        // 4️⃣ Aggiorno la tabella ordini
-        await db
-            .from("ordini")
-            .update({ pagato: tuttiPagati })
-            .eq("id", ordineID);
-
-        // 5️⃣ Ricarico la UI
-        loadDettaglio();
+        pagamentoInCorso = false;
+        loadDettaglio();      // aggiorna anche "pagato" dell'ordine
     }
 
+    // Stato e "pagato" dell'ordine: li scrivo solo se sono davvero cambiati
+    async function aggiornaStatoOrdine(righe) {
+        const stato = righe.every(r => r.consegnato === true) ? "CONSEGNATO"
+            : righe.every(r => r.preparato === true) ? "PREPARATO"
+            : "IN LAVORAZIONE";
+        const pagato = righe.every(r => r.pagato === true);
 
-    async function checkStatoOrdine(){
-        //Aggiorno stato ordine
-        const { data: dettagli_ordine } = await db
-                .from("ordine_dettaglio")
-                .select("preparato,consegnato,pagato")
-                .eq("ordineid", ordineID)
-
-        // Verifica se TUTTI sono true 
-        const tuttiConsegnati = dettagli_ordine.every(r => r.consegnato === true)
-        if (tuttiConsegnati == true)
-            await db.from("ordini").update({ stato: "CONSEGNATO" }).eq("id", ordineID);
-        else
-        {
-            // Verifica se TUTTI sono true 
-            const tuttiPreparati = dettagli_ordine.every(r => r.preparato === true)
-            if (tuttiPreparati == true)
-                await db.from("ordini").update({ stato: "PREPARATO" }).eq("id", ordineID);
-            else
-                await db.from("ordini").update({ stato: "IN LAVORAZIONE" }).eq("id", ordineID);
-        }
-
-        const tuttiPagati = dettagli_ordine.every(r => r.pagato === true)
-        if (tuttiPagati == true)
-            await db.from("ordini").update({ pagato: true }).eq("id", ordineID);
-        else
-            await db.from("ordini").update({ pagato: false }).eq("id", ordineID);
+        const { data: ordine } = await db.from("ordini").select("stato, pagato").eq("id", ordineID).single();
+        if (!ordine) return;
+        const modifiche = {};
+        if (ordine.stato !== stato) modifiche.stato = stato;
+        if (!!ordine.pagato !== pagato) modifiche.pagato = pagato;
+        if (Object.keys(modifiche).length) await db.from("ordini").update(modifiche).eq("id", ordineID);
+        document.getElementById("info_stato").innerText = stato;
     }
 
     async function inserisciVendita(colorazioneid, prezzo) {
@@ -510,18 +488,9 @@
     }
 
     async function rimuoviVendita(colorazioneid, prezzo) {
-        // Trova la vendita più recente
-        const { data } = await db
-            .from("vendite")
-            .select("*")
-            .eq("colorazioneid", colorazioneid)
-            .eq("destinatario", destinatarioOrdine)
-            .eq("prezzo", prezzo)
-            .order("data", { ascending: false })
-            .limit(1);
-
-        if (data && data.length > 0) {
-            await db.from("vendite").delete().eq("id", data[0].id);
+        const vendita = await trovaVendita(colorazioneid, destinatarioOrdine, prezzo);
+        if (vendita) {
+            await db.from("vendite").delete().eq("id", vendita.id);
             await muoviMagazzino(db, colorazioneid, 1);
         }
     }
