@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=7" defer></script>
+    <script src="app.js?v=8" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -65,6 +65,10 @@
             <svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5v11H3zM7 20v-7h10v7M7 16h10"/></svg>
             <span>Magazzino<small>Cosa hai in casa</small></span>
         </a>
+        <a href="page_da_produrre.html" class="tile">
+            <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>
+            <span>Da produrre<small id="avviso_produrre">Legno e colore</small></span>
+        </a>
     </nav>
     <div class="account">
         <button type="button" class="link-btn" onclick="cambiaPassword()">Cambia password</button>
@@ -115,6 +119,32 @@
             el.className = scaduti ? "avviso scaduto" : "avviso in-scadenza";
         } catch (e) {
             console.warn("Avviso ordini non disponibile:", e);
+        }
+    });
+
+    // Casella Da produrre: quanti pezzi di legno mancano e quanti aspettano il colore
+    window.addEventListener("load", async () => {
+        try {
+            const client = supabase.createClient(
+                "https://ixarnqyrsonhshkctcki.supabase.co",
+                "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+            );
+            const { data, error } = await client
+                .from("da_produrre")
+                .select("quantita, legno, finiti")
+                .is("completato_il", null);
+            if (error) throw error;
+            let legno = 0, colore = 0;
+            for (const r of data) {
+                const finiti = Object.values(r.finiti || {}).reduce((s, n) => s + Number(n || 0), 0);
+                legno += Math.max(0, r.quantita - r.legno);
+                colore += Math.max(0, r.legno - finiti);
+            }
+            if (!legno && !colore) return;
+            document.getElementById("avviso_produrre").textContent =
+                [legno && `${legno} da fare`, colore && `${colore} da colorare`].filter(Boolean).join(" · ");
+        } catch (e) {
+            console.warn("Avviso da produrre non disponibile:", e);
         }
     });
 </script>

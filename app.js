@@ -300,6 +300,20 @@ async function muoviMagazzino(db, colorazioneid, delta) {
     }
 }
 
+// Pezzi finiti: aggiunge (o toglie, con delta negativo) pezzi al magazzino, creando la riga se manca.
+// Legge il valore attuale da Supabase, così vale anche se l'altro telefono ha appena cambiato.
+async function aggiungiAMagazzino(db, colorazioneid, delta, foto) {
+    if (!colorazioneid || !delta) return null;
+    const { data, error: e1 } = await db.from("magazzino").select("quantita").eq("id", colorazioneid).maybeSingle();
+    if (e1) throw e1;
+    const nuova = (data?.quantita ?? 0) + delta;
+    const riga = { id: colorazioneid, quantita: nuova };
+    if (foto) riga.percorsoimmagine = foto;
+    const { error } = await db.from("magazzino").upsert(riga);
+    if (error) throw error;
+    return nuova;
+}
+
 // Legge TUTTE le righe di una tabella: Supabase ne restituisce al massimo 1000 per volta
 async function leggiTutto(db, tabella, colonne = "*") {
     const tutte = [];

@@ -13,7 +13,7 @@
     <link rel="icon" href="icon-192.png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <script src="app.js?v=7" defer></script>
+    <script src="app.js?v=8" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
@@ -49,6 +49,7 @@
         ["Righe ordini", "ordine_dettaglio"],
         ["Acquisti", "acquisti"],
         ["Magazzino", "magazzino"],
+        ["Da produrre", "da_produrre"],
         ["Sigle prodotto", "sigla_prodotto", false],
         ["Sigle tipologia", "sigla_tipologia", false],
         ["Sigle tema", "sigla_tema", false]
@@ -78,6 +79,9 @@
                     const { data, error } = await client.from(tabella).select("*");
                     if (error) throw error;
                     righe = data;
+                } else if (tabella === "da_produrre") {
+                    // tabella nuova: se non è ancora stata creata su Supabase, il backup continua lo stesso
+                    try { righe = await leggiTutto(client, tabella); } catch (e) { righe = []; }
                 } else {
                     righe = await leggiTutto(client, tabella);
                 }

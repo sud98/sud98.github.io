@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Da produrre · GE WoodArt</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=8" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="app-list">
+<header class="app-header">
+    <a class="icon-btn" href="index.html" aria-label="Torna alla home"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <h1>Da produrre</h1>
+</header>
+<main class="page">
+    <div class="tabs four" role="tablist" data-ricorda="filtro">
+        <button class="tab active" data-vista="tutti" onclick="cambiaVista(this)">Tutti</button>
+        <button class="tab" data-vista="legno" onclick="cambiaVista(this)">Legno</button>
+        <button class="tab" data-vista="colorare" onclick="cambiaVista(this)">Colore</button>
+        <button class="tab" data-vista="completati" onclick="cambiaVista(this)">Fatti</button>
+    </div>
+    <p class="hint" id="riepilogo">Caricamento…</p>
+    <div class="lista-prod" id="lista"></div>
+</main>
+<footer class="action-bar">
+    <div class="action-bar-inner">
+        <button class="btn btn-secondary" id="btnTogli" onclick="togliCompletati()">Togli completati</button>
+        <button class="btn btn-primary" onclick="apriAggiungi()">＋ Aggiungi</button>
+    </div>
+</footer>
+
+<div id="dialogo" class="modal" onclick="if (event.target === this) chiudiDialogo()">
+    <div class="modal-content dialogo-prod" id="dialogoContenuto"></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+    const client = supabase.createClient(
+        "https://ixarnqyrsonhshkctcki.supabase.co",
+        "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ"
+    );
+
+    let righe = [];            // righe della lista
+    let prodotti = {};         // id -> prodotto
+    let colori = {};           // colorazioneid -> colorazione
+    let coloriDi = {};         // prodottoid -> [colorazioni]
+    let vista = "tutti";
+    let occupato = false;
+    const SU_MISURA = "-";     // chiave dei finiti per i lavori su misura (senza colore del catalogo)
+
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    const somma = f => Object.values(f || {}).reduce((s, n) => s + Number(n || 0), 0);
+    const nomeProdotto = id => prodotti[id]?.descrizione || prodotti[id]?.prodotto || id || "";
+    const nomeColore = id => id === SU_MISURA ? "Finiti" : (colori[id]?.descrizione || id);
+    const fotoProdotto = id => coloriDi[id]?.[0]?.percorsoimmagine || "";
+
+    function stato(r) {
+        const finiti = somma(r.finiti);
+        return {
+            finiti,
+            daFare: Math.max(0, r.quantita - r.legno),          // legno ancora da fare
+            daColorare: Math.max(0, r.legno - finiti),         // legno pronto che aspetta il colore
+            completato: finiti >= r.quantita
+        };
+    }
+
+    async function carica() {
+        const [{ data: lista, error: e1 }, { data: prod, error: e2 }, { data: col, error: e3 }] = await Promise.all([
+            client.from("da_produrre").select("*").order("id"),
+            client.from("prodotti").select("id, prodotto, descrizione"),
+            client.from("colorazioni").select("id, prodottoid, descrizione, percorsoimmagine").order("id")
+        ]);
+        if (e1 || e2 || e3) {
+            console.error(e1 || e2 || e3);
+            document.getElementById("riepilogo").textContent = e1
+                ? "La lista non è ancora pronta: lancia su Supabase il file supabase_da_produrre.sql."
+                : "Errore nel caricamento.";
+            return;
+        }
+        righe = lista;
+        prodotti = {};
+        for (const p of prod) prodotti[p.id] = p;
+        colori = {};
+        coloriDi = {};
+        for (const c of col) {
+            colori[c.id] = c;
+            (coloriDi[c.prodottoid] ||= []).push(c);
+        }
+        mostra();
+    }
+
+    function mostra() {
+        const conStato = righe.map(r => ({ r, s: stato(r) }));
+        const aperte = conStato.filter(x => !x.s.completato);
+        const pezziLegno = aperte.reduce((t, x) => t + x.s.daFare, 0);
+        const pezziColore = aperte.reduce((t, x) => t + x.s.daColorare, 0);
+        const completati = conStato.filter(x => x.s.completato).length;
+        document.getElementById("riepilogo").textContent =
+            `${pezziLegno} pezzi di legno da fare · ${pezziColore} da colorare` + (completati ? ` · ${completati} righe completate` : "");
+        document.getElementById("btnTogli").disabled = !completati;
+
+        const filtrate = conStato.filter(({ s }) =>
+            vista === "completati" ? s.completato
+            : vista === "legno" ? !s.completato && s.daFare > 0
+            : vista === "colorare" ? !s.completato && s.daColorare > 0
+            : !s.completato);
+
+        // prima le urgenti (con data), poi le altre nell'ordine in cui sono state aggiunte
+        filtrate.sort((a, b) => (a.r.entro || "9999") .localeCompare(b.r.entro || "9999") || a.r.id - b.r.id);
+
+        const box = document.getElementById("lista");
+        if (!filtrate.length) {
+            box.innerHTML = `<p class="vuoto">${vista === "completati" ? "Nessuna riga completata." : "Niente da fare qui 🎉"}</p>`;
+            return;
+        }
+        box.innerHTML = filtrate.map(({ r, s }) => scheda(r, s)).join("");
+    }
+
+    function scheda(r, s) {
+        const foto = (r.colorazioneid && colori[r.colorazioneid]?.percorsoimmagine) || fotoProdotto(r.prodottoid);
+        const titolo = r.prodottoid ? nomeProdotto(r.prodottoid) : (r.descrizione || "Lavoro su misura");
+        const previsto = r.colorazioneid ? `<span class="previsto">Colore previsto: ${esc(nomeColore(r.colorazioneid))}</span>` : "";
+        const perColore = Object.entries(r.finiti || {}).filter(([, n]) => n > 0)
+            .map(([k, n]) => `${esc(nomeColore(k))} ${n}`).join(" · ");
+        let scadenza = "";
+        if (r.entro && !s.completato) {
+            const g = giorniA(r.entro);
+            const testo = g < 0 ? `Scaduto da ${-g} ${g === -1 ? "giorno" : "giorni"}` : g === 0 ? "Entro oggi" : g === 1 ? "Entro domani"
+                : "Entro il " + new Date(r.entro + "T12:00").toLocaleDateString("it-IT");
+            scadenza = `<span class="scad ${g < 0 ? "scaduto" : g <= 3 ? "in-scadenza" : ""}">${testo}</span>`;
+        }
+        const perc = (n) => Math.min(100, Math.round(n / r.quantita * 100));
+        return `
+        <article class="prod-card${s.completato ? " completata" : ""}" data-id="${r.id}">
+            <div class="prod-testa" onclick="apriModifica(${r.id})">
+                ${foto ? `<img src="${foto}" alt="" loading="lazy">` : `<div class="no-img"></div>`}
+                <div class="prod-titolo">
+                    <strong>${esc(titolo)}</strong>
+                    ${previsto}
+                    ${r.nota ? `<span class="nota">${esc(r.nota)}</span>` : ""}
+                    ${scadenza}
+                </div>
+                <span class="prod-tot">${r.quantita}</span>
+            </div>
+            <div class="fase">
+                <div class="fase-testo"><span>🪵 Legno</span><b>${r.legno} di ${r.quantita}</b></div>
+                <div class="barra"><div style="width:${perc(r.legno)}%"></div></div>
+            </div>
+            <div class="fase">
+                <div class="fase-testo"><span>🎨 Finiti</span><b>${s.finiti} di ${r.quantita}</b></div>
+                <div class="barra colore"><div style="width:${perc(s.finiti)}%"></div></div>
+                ${perColore ? `<small>${perColore}</small>` : ""}
+            </div>
+            ${s.completato ? "" : `
+            <div class="prod-azioni">
+                <button type="button" class="btn btn-secondary" ${s.daFare ? "" : "disabled"} onclick="apriLegno(${r.id})">🪵 Ho fatto…</button>
+                <button type="button" class="btn btn-primary" ${s.daColorare ? "" : "disabled"} onclick="apriFiniti(${r.id})">🎨 Ho finito…</button>
+            </div>`}
+        </article>`;
+    }
+
+    function cambiaVista(btn) {
+        document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === btn));
+        vista = btn.dataset.vista;
+        mostra();
+    }
+
+    // ---------- Dialoghi ----------
+    function apriDialogo(html) {
+        document.getElementById("dialogoContenuto").innerHTML = html;
+        document.getElementById("dialogo").style.display = "flex";
+    }
+    function chiudiDialogo() {
+        document.getElementById("dialogo").style.display = "none";
+    }
+
+    const selettore = (id, valore, max) => `
+        <div class="stepper">
+            <button type="button" onclick="passo('${id}', -1)" aria-label="Uno in meno">−</button>
+            <input type="number" id="${id}" inputmode="numeric" min="1" ${max ? `max="${max}"` : ""} value="${valore}" onfocus="this.select()">
+            <button type="button" onclick="passo('${id}', 1)" aria-label="Uno in più">+</button>
+        </div>`;
+    function passo(id, d) {
+        const el = document.getElementById(id);
+        const min = Number(el.min || 0), max = el.max ? Number(el.max) : Infinity;
+        el.value = Math.min(max, Math.max(min, (parseInt(el.value, 10) || 0) + d));
+    }
+    function leggiNumero(id) {
+        const el = document.getElementById(id);
+        const n = parseInt(el.value, 10);
+        const min = Number(el.min || 0), max = el.max ? Number(el.max) : Infinity;
+        if (isNaN(n) || n < min || n > max) throw new Error(`Scrivi un numero da ${min}${max !== Infinity ? " a " + max : ""}.`);
+        return n;
+    }
+
+    // Leggo la riga aggiornata da Supabase prima di scrivere: se l'altro telefono ha appena cambiato qualcosa non lo perdo
+    async function aggiornaRiga(id, cambia) {
+        const { data: fresca, error } = await client.from("da_produrre").select("*").eq("id", id).single();
+        if (error) throw error;
+        const modifiche = cambia(fresca);
+        const tot = somma(modifiche.finiti ?? fresca.finiti);
+        const quantita = modifiche.quantita ?? fresca.quantita;
+        modifiche.completato_il = tot >= quantita ? (fresca.completato_il || new Date().toISOString()) : null;
+        const { error: e2 } = await client.from("da_produrre").update(modifiche).eq("id", id);
+        if (e2) throw e2;
+        const locale = righe.find(r => r.id === id);
+        if (locale) Object.assign(locale, fresca, modifiche);
+        return { fresca, modifiche };
+    }
+
+    async function esegui(azione) {
+        if (occupato) return;
+        occupato = true;
+        try {
+            await azione();
+        } catch (e) {
+            console.error(e);
+            alert(e.message || "Errore durante il salvataggio.");
+        } finally {
+            occupato = false;
+        }
+    }
+
+    // ---------- Tu: pezzi di legno fatti ----------
+    function apriLegno(id) {
+        const r = righe.find(x => x.id === id);
+        const s = stato(r);
+        apriDialogo(`
+            <h3>🪵 Quanti pezzi di legno hai fatto?</h3>
+            <p class="hint">${esc(r.prodottoid ? nomeProdotto(r.prodottoid) : r.descrizione)} — ne mancano ${s.daFare}.</p>
+            ${selettore("n_legno", s.daFare, s.daFare)}
+            <div class="modal-buttons">
+                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
+                <button class="btn btn-primary" onclick="salvaLegno(${id})">Salva</button>
+            </div>`);
+    }
+
+    function salvaLegno(id) {
+        esegui(async () => {
+            const n = leggiNumero("n_legno");
+            await aggiornaRiga(id, f => {
+                if (f.legno + n > f.quantita) throw new Error(`Nel frattempo ne sono stati segnati altri: ne mancano ${f.quantita - f.legno}.`);
+                return { legno: f.legno + n };
+            });
+            chiudiDialogo();
+            avviso(`+${n} pezzi di legno`);
+            mostra();
+        });
+    }
+
+    // ---------- Lei: pezzi finiti, con il colore (può cambiare idea rispetto al colore previsto) ----------
+    let coloreScelto = null;
+
+    function apriFiniti(id) {
+        const r = righe.find(x => x.id === id);
+        const s = stato(r);
+        const scelte = r.prodottoid ? (coloriDi[r.prodottoid] || []) : [];
+        coloreScelto = !r.prodottoid ? SU_MISURA
+            : scelte.some(c => c.id === r.colorazioneid) ? r.colorazioneid
+            : scelte.length === 1 ? scelte[0].id : null;
+        const griglia = scelte.length ? `
+            <p class="hint">Di che colore? ${r.colorazioneid ? "È selezionato quello previsto: puoi sceglierne un altro." : ""}</p>
+            <div class="scelta-colori">
+                ${scelte.map(c => `
+                <button type="button" class="colore-opz${c.id === coloreScelto ? " scelto" : ""}" data-col="${esc(c.id)}" onclick="scegliColore(this)">
+                    ${c.percorsoimmagine ? `<img src="${c.percorsoimmagine}" alt="" loading="lazy">` : `<div class="no-img"></div>`}
+                    <span>${esc(c.descrizione || c.id)}</span>
+                </button>`).join("")}
+            </div>` : (r.prodottoid ? `<p class="hint">Questo prodotto non ha colori nel catalogo: aggiungine uno in Prodotti.</p>` : "");
+        apriDialogo(`
+            <h3>🎨 Quanti ne hai finiti?</h3>
+            <p class="hint">${esc(r.prodottoid ? nomeProdotto(r.prodottoid) : r.descrizione)} — ${s.daColorare} pezzi di legno pronti.</p>
+            ${griglia}
+            ${selettore("n_finiti", s.daColorare, s.daColorare)}
+            ${r.prodottoid ? `<p class="hint">Vengono aggiunti anche al magazzino.</p>` : ""}
+            <div class="modal-buttons">
+                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
+                <button class="btn btn-primary" onclick="salvaFiniti(${id})">Salva</button>
+            </div>`);
+    }
+
+    function scegliColore(btn) {
+        document.querySelectorAll(".colore-opz").forEach(b => b.classList.toggle("scelto", b === btn));
+        coloreScelto = btn.dataset.col;
+    }
+
+    function salvaFiniti(id) {
+        esegui(async () => {
+            if (!coloreScelto) throw new Error("Scegli il colore.");
+            const n = leggiNumero("n_finiti");
+            const chiave = coloreScelto;
+            await aggiornaRiga(id, f => {
+                const pronti = f.legno - somma(f.finiti);
+                if (n > pronti) throw new Error(`Nel frattempo è cambiato qualcosa: i pezzi pronti da finire sono ${pronti}.`);
+                const finiti = { ...(f.finiti || {}) };
+                finiti[chiave] = (finiti[chiave] || 0) + n;
+                return { finiti };
+            });
+            chiudiDialogo();
+            mostra();
+            if (chiave !== SU_MISURA) {
+                try {
+                    const inCasa = await aggiungiAMagazzino(client, chiave, n, colori[chiave]?.percorsoimmagine);
+                    avviso(`+${n} ${nomeColore(chiave)} · in magazzino: ${inCasa}`);
+                } catch (e) {
+                    alert("Segnati come finiti, ma il magazzino non si è aggiornato: aggiungili a mano in Magazzino.");
+                }
+            } else {
+                avviso(`+${n} finiti`);
+            }
+        });
+    }
+
+    // ---------- Aggiungi una riga ----------
+    function apriAggiungi() {
+        const lista = Object.values(prodotti)
+            .sort((a, b) => nomeProdotto(a.id).localeCompare(nomeProdotto(b.id), "it"))
+            .map(p => `<option value="${esc(p.id)}">${esc(nomeProdotto(p.id))}${p.prodotto && p.descrizione ? " (" + esc(p.prodotto.toLowerCase()) + ")" : ""}</option>`)
+            .join("");
+        apriDialogo(`
+            <h3>＋ Da produrre</h3>
+            <div class="field">
+                <label for="a_prodotto">Cosa</label>
+                <select id="a_prodotto" onchange="cambiaProdottoNuovo()">
+                    <option value="">Scegli dal catalogo…</option>
+                    <option value="${SU_MISURA}">✏️ Lavoro su misura (scrivo io)</option>
+                    ${lista}
+                </select>
+            </div>
+            <div class="field" id="campoLibero" hidden>
+                <label for="a_descrizione">Descrizione</label>
+                <input type="text" id="a_descrizione" placeholder="Es. Insegna &quot;Casa Rossi&quot;">
+            </div>
+            <div class="field" id="campoColore" hidden>
+                <label for="a_colore">Colore previsto</label>
+                <select id="a_colore"></select>
+            </div>
+            <div class="field">
+                <label>Quanti</label>
+                ${selettore("a_quantita", 1)}
+            </div>
+            <div class="field">
+                <label for="a_nota">Nota (facoltativa)</label>
+                <input type="text" id="a_nota" placeholder="Es. 5 piccoli e 5 grandi">
+            </div>
+            <div class="field">
+                <label for="a_entro">Entro quando (facoltativo)</label>
+                <input type="date" id="a_entro">
+            </div>
+            <div class="modal-buttons">
+                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
+                <button class="btn btn-primary" onclick="salvaNuova()">Aggiungi</button>
+            </div>`);
+    }
+
+    function opzioniColore(prodottoid, scelto) {
+        return `<option value="">Lo decido dopo</option>` + (coloriDi[prodottoid] || [])
+            .map(c => `<option value="${esc(c.id)}"${c.id === scelto ? " selected" : ""}>${esc(c.descrizione || c.id)}</option>`).join("");
+    }
+
+    function cambiaProdottoNuovo() {
+        const p = document.getElementById("a_prodotto").value;
+        document.getElementById("campoLibero").hidden = p !== SU_MISURA;
+        const conColori = p && p !== SU_MISURA && (coloriDi[p] || []).length;
+        document.getElementById("campoColore").hidden = !conColori;
+        if (conColori) document.getElementById("a_colore").innerHTML = opzioniColore(p);
+    }
+
+    function salvaNuova() {
+        esegui(async () => {
+            const p = document.getElementById("a_prodotto").value;
+            if (!p) throw new Error("Scegli cosa produrre.");
+            const descrizione = document.getElementById("a_descrizione").value.trim();
+            if (p === SU_MISURA && !descrizione) throw new Error("Scrivi cosa produrre.");
+            const nuova = {
+                prodottoid: p === SU_MISURA ? null : p,
+                descrizione: p === SU_MISURA ? descrizione : null,
+                colorazioneid: p === SU_MISURA ? null : (document.getElementById("a_colore").value || null),
+                quantita: leggiNumero("a_quantita"),
+                nota: document.getElementById("a_nota").value.trim() || null,
+                entro: document.getElementById("a_entro").value || null
+            };
+            const { data, error } = await client.from("da_produrre").insert(nuova).select("*").single();
+            if (error) throw error;
+            righe.push(data);
+            chiudiDialogo();
+            avviso("Aggiunto alla lista");
+            mostra();
+        });
+    }
+
+    // ---------- Modifica una riga (tocca la foto o il nome) ----------
+    function apriModifica(id) {
+        const r = righe.find(x => x.id === id);
+        const chiavi = new Set(Object.keys(r.finiti || {}).filter(k => r.finiti[k] > 0));
+        const righeFiniti = [...chiavi].map(k => `
+            <div class="fin-riga">
+                <span>${esc(nomeColore(k))}</span>
+                ${selettore("f_" + k.replace(/[^\w-]/g, "_"), r.finiti[k], null).replace('min="1"', 'min="0"')}
+            </div>`).join("");
+        apriDialogo(`
+            <h3>${esc(r.prodottoid ? nomeProdotto(r.prodottoid) : r.descrizione)}</h3>
+            ${r.prodottoid && (coloriDi[r.prodottoid] || []).length ? `
+            <div class="field">
+                <label for="m_colore">Colore previsto</label>
+                <select id="m_colore">${opzioniColore(r.prodottoid, r.colorazioneid)}</select>
+            </div>` : ""}
+            <div class="field"><label>Quanti in tutto</label>${selettore("m_quantita", r.quantita)}</div>
+            <div class="field"><label>Pezzi di legno fatti</label>${selettore("m_legno", r.legno).replace('min="1"', 'min="0"')}</div>
+            ${righeFiniti ? `<div class="field"><label>Finiti per colore</label>${righeFiniti}
+                <p class="hint">Se li cambi, il magazzino si corregge di conseguenza.</p></div>` : ""}
+            <div class="field"><label for="m_nota">Nota</label><input type="text" id="m_nota" value="${esc(r.nota || "")}"></div>
+            <div class="field"><label for="m_entro">Entro quando</label><input type="date" id="m_entro" value="${r.entro || ""}"></div>
+            <div class="modal-buttons">
+                <button class="btn btn-danger" onclick="eliminaRiga(${id})">Elimina</button>
+                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
+                <button class="btn btn-primary" onclick="salvaModifica(${id})">Salva</button>
+            </div>`);
+    }
+
+    function salvaModifica(id) {
+        esegui(async () => {
+            const r = righe.find(x => x.id === id);
+            const quantita = leggiNumero("m_quantita");
+            const legno = leggiNumero("m_legno");
+            const finitiNuovi = {};
+            for (const k of Object.keys(r.finiti || {})) {
+                const el = document.getElementById("f_" + k.replace(/[^\w-]/g, "_"));
+                finitiNuovi[k] = el ? leggiNumero(el.id) : r.finiti[k];
+            }
+            if (legno > quantita) throw new Error("I pezzi di legno fatti non possono essere più di quelli da fare.");
+            if (somma(finitiNuovi) > legno) throw new Error("I finiti non possono essere più dei pezzi di legno fatti.");
+            const colEl = document.getElementById("m_colore");
+
+            let differenze = {};
+            await aggiornaRiga(id, f => {
+                // differenza rispetto a quanto c'è adesso su Supabase, per correggere il magazzino
+                differenze = {};
+                for (const k of new Set([...Object.keys(f.finiti || {}), ...Object.keys(finitiNuovi)])) {
+                    const d = (finitiNuovi[k] ?? f.finiti?.[k] ?? 0) - (f.finiti?.[k] ?? 0);
+                    if (d && k !== SU_MISURA) differenze[k] = d;
+                }
+                const finiti = { ...(f.finiti || {}), ...finitiNuovi };
+                for (const k of Object.keys(finiti)) if (!finiti[k]) delete finiti[k];
+                return {
+                    quantita, legno, finiti,
+                    colorazioneid: colEl ? (colEl.value || null) : f.colorazioneid,
+                    nota: document.getElementById("m_nota").value.trim() || null,
+                    entro: document.getElementById("m_entro").value || null
+                };
+            });
+            for (const [k, d] of Object.entries(differenze)) {
+                try { await aggiungiAMagazzino(client, k, d, colori[k]?.percorsoimmagine); }
+                catch (e) { alert(`Magazzino di «${nomeColore(k)}» non corretto: sistemalo a mano.`); }
+            }
+            chiudiDialogo();
+            avviso("Salvato");
+            mostra();
+        });
+    }
+
+    function eliminaRiga(id) {
+        if (!confirm("Tolgo questa riga dalla lista? I pezzi già finiti restano in magazzino.")) return;
+        esegui(async () => {
+            const { error } = await client.from("da_produrre").delete().eq("id", id);
+            if (error) throw error;
+            righe = righe.filter(r => r.id !== id);
+            chiudiDialogo();
+            mostra();
+        });
+    }
+
+    function togliCompletati() {
+        const ids = righe.filter(r => stato(r).completato).map(r => r.id);
+        if (!ids.length) return;
+        if (!confirm(`Tolgo ${ids.length} ${ids.length === 1 ? "riga completata" : "righe completate"} dalla lista?`)) return;
+        esegui(async () => {
+            const { error } = await client.from("da_produrre").delete().in("id", ids);
+            if (error) throw error;
+            righe = righe.filter(r => !ids.includes(r.id));
+            avviso("Lista pulita");
+            mostra();
+        });
+    }
+
+    let timerAvviso;
+    function avviso(testo) {
+        const t = document.getElementById("toast");
+        t.textContent = testo;
+        t.classList.add("visibile");
+        clearTimeout(timerAvviso);
+        timerAvviso = setTimeout(() => t.classList.remove("visibile"), 2400);
+    }
+
+    window.onload = carica;
+</script>
+</body>
+</html>

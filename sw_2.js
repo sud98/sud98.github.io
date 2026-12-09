@@ -1,7 +1,7 @@
 // Prima prova la rete (così le modifiche al sito si vedono subito),
 // se non c'è connessione usa la copia salvata.
 // I dati di Supabase non passano da qui: arrivano sempre dal database.
-const CACHE = "gewoodart-v5";
+const CACHE = "gewoodart-v6";
 
 // Foto di Supabase: salvate sul telefono e riusate, per non consumare il traffico del piano free.
 // Ha un nome fisso così non si svuota quando esce una versione nuova dell'app.
