@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Aggiungi da produrre · GE WoodArt</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="WoodArt">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js?v=8" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<header class="app-header">
+    <a class="icon-btn" href="page_da_produrre.html" aria-label="Indietro"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <h1>Da produrre</h1>
+</header>
+<main class="page">
+    <div class="filters">
+        <select id="filtro_prodotto" onchange="renderProdotti()"><option value="">Prodotto</option></select>
+        <select id="filtro_tipologia" onchange="renderProdotti()"><option value="">Tipologia</option></select>
+        <select id="filtro_tema" onchange="renderProdotti()"><option value="">Tema</option></select>
+        <input type="text" id="filtro_descrizione" placeholder="Cerca..." oninput="renderProdotti()">
+    </div>
+    <p class="hint">Scegli il colore toccando la foto, poi premi + per aggiungerlo al carrello.</p>
+    <div class="table-wrap picker" id="tabellaProdotti"><p>Caricamento…</p></div>
+
+    <div class="cart-head"><p class="section-label">Carrello</p></div>
+    <div class="cart" id="carrelloContainer">
+        <p>Carrello vuoto</p>
+    </div>
+
+    <div class="field-row">
+        <div class="field">
+            <label for="entro">Entro quando (facoltativo)</label>
+            <input type="date" id="entro" data-no-ricorda>
+        </div>
+        <div class="field">
+            <label for="nota">Nota (facoltativa)</label>
+            <input type="text" id="nota" placeholder="Es. per mercatino" autocomplete="off" data-no-ricorda>
+        </div>
+    </div>
+</main>
+<footer class="action-bar">
+    <div class="action-bar-inner">
+        <button class="btn btn-secondary" onclick="window.location.href='page_da_produrre.html'">Annulla</button>
+        <button class="btn btn-primary" id="btnConferma" onclick="conferma()">Aggiungi alla lista</button>
+    </div>
+</footer>
+<script>
+    const client = supabase.createClient("https://ixarnqyrsonhshkctcki.supabase.co", "sb_publishable_pGINBChZ1U3J4xUEvb0XtQ_pR7wc9eZ");
+    let tutteLeColorazioni = [], prodottiCache = [], carrello = [];
+    const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+    window.onload = async () => {
+        await Promise.all([loadFiltri(), caricaProdotti()]);
+    };
+
+    async function loadFiltri() {
+        const fetchFilter = (table) => client.from(table).select("codice");
+        const [p, ti, te] = await Promise.all([fetchFilter("sigla_prodotto"), fetchFilter("sigla_tipologia"), fetchFilter("sigla_tema")]);
+        const fill = (id, data) => {
+            const el = document.getElementById(id);
+            data?.forEach(i => el.insertAdjacentHTML("beforeend", `<option value="${esc(i.codice)}">${esc(i.codice)}</option>`));
+        };
+        fill("filtro_prodotto", p.data);
+        fill("filtro_tipologia", ti.data);
+        fill("filtro_tema", te.data);
+    }
+
+    async function caricaProdotti() {
+        const [{ data: p, error: e1 }, { data: c, error: e2 }] = await Promise.all([
+            client.from("prodotti").select("*"),
+            client.from("colorazioni").select("*").order("id")
+        ]);
+        if (e1 || e2) {
+            document.getElementById("tabellaProdotti").innerHTML = "<p>Errore nel caricamento.</p>";
+            return;
+        }
+        prodottiCache = p;
+        tutteLeColorazioni = c;
+        renderProdotti();
+    }
+
+    function renderProdotti() {
+        const fP = document.getElementById("filtro_prodotto").value;
+        const fTi = document.getElementById("filtro_tipologia").value;
+        const fTe = document.getElementById("filtro_tema").value;
+        const fD = document.getElementById("filtro_descrizione").value.trim().toLowerCase();
+
+        const filtrati = prodottiCache.filter(p =>
+            (!fP || p.prodotto === fP) && (!fTi || p.tipologia === fTi) && (!fTe || p.tema === fTe) &&
+            (!fD || [p.id, p.descrizione].some(t => (t || "").toLowerCase().includes(fD)))
+        );
+        if (!filtrati.length) {
+            document.getElementById("tabellaProdotti").innerHTML = "<p>Nessun prodotto trovato.</p>";
+            return;
+        }
+
+        let html = `<table><thead><tr><th>Info</th><th>Colore</th><th>+</th></tr></thead><tbody>`;
+        filtrati.forEach(p => {
+            const colori = tutteLeColorazioni.filter(c => c.prodottoid === p.id);
+            html += `
+            <tr data-id="${esc(p.id)}">
+                <td style="font-size:12px"><b>${esc(p.prodotto)}</b><br>${esc(p.descrizione)}</td>
+                <td>
+                    <div class="color-select-display" onclick="toggleColorMenu('${esc(p.id)}')">
+                        <img id="preview-${esc(p.id)}" src="${esc(colori[0]?.percorsoimmagine || "")}" data-idcol="${esc(colori[0]?.id || "")}" alt="">
+                    </div>
+                    <div class="color-select-options" id="options-${esc(p.id)}">
+                        ${colori.map(c => `<img src="${esc(c.percorsoimmagine)}" alt="${esc(c.descrizione)}" onclick="selezionaColorazione('${esc(p.id)}','${esc(c.id)}')">`).join("")}
+                    </div>
+                </td>
+                <td><button class="btn-add" onclick="aggiungiAlCarrello('${esc(p.id)}')">+</button></td>
+            </tr>`;
+        });
+        document.getElementById("tabellaProdotti").innerHTML = html + `</tbody></table>`;
+    }
+
+    function toggleColorMenu(id) {
+        const menu = document.getElementById(`options-${id}`);
+        const riga = document.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+        const isOpen = menu.style.display === "flex";
+        document.querySelectorAll(".color-select-options").forEach(m => m.style.display = "none");
+        document.querySelectorAll("tr").forEach(r => r.classList.remove("row-open"));
+        if (!isOpen) {
+            menu.style.display = "flex";
+            riga.classList.add("row-open");
+        }
+    }
+
+    function selezionaColorazione(id, idCol) {
+        const c = tutteLeColorazioni.find(x => x.id === idCol);
+        const img = document.getElementById(`preview-${id}`);
+        img.src = c?.percorsoimmagine || "";
+        img.dataset.idcol = idCol;
+        toggleColorMenu(id); // chiude
+    }
+
+    function aggiungiAlCarrello(id) {
+        const p = prodottiCache.find(x => x.id == id);
+        const idCol = document.getElementById(`preview-${id}`).dataset.idcol;
+        if (!idCol) return alert("Questo prodotto non ha colori: aggiungine uno in Prodotti.");
+        const c = tutteLeColorazioni.find(x => x.id === idCol);
+        const exist = carrello.find(x => x.idCol === idCol);
+        if (exist) exist.qta++;
+        else carrello.push({ id: p.id, idCol, img: c?.percorsoimmagine || "", nome: p.descrizione || p.prodotto, colore: c?.descrizione || idCol, qta: 1 });
+        aggiornaCarrello();
+    }
+
+    function cambiaQta(i, d) {
+        carrello[i].qta = Math.max(1, (carrello[i].qta || 1) + d);
+        aggiornaCarrello();
+    }
+    function scriviQta(i, el) {
+        const n = parseInt(el.value, 10);
+        carrello[i].qta = isNaN(n) || n < 1 ? 1 : n;
+        el.value = carrello[i].qta;
+    }
+
+    function aggiornaCarrello() {
+        const cont = document.getElementById("carrelloContainer");
+        if (!carrello.length) return cont.innerHTML = "<p>Carrello vuoto</p>";
+        let h = `<table><tr><th>Foto</th><th>Pezzo</th><th>Quanti</th><th></th></tr>`;
+        carrello.forEach((c, i) => {
+            h += `<tr>
+                <td><img src="${esc(c.img)}" alt="" style="width:50px"></td>
+                <td style="font-size:12px"><b>${esc(c.nome)}</b><br>${esc(c.colore)}</td>
+                <td>
+                    <div class="stepper piccolo">
+                        <button type="button" onclick="cambiaQta(${i}, -1)" aria-label="Uno in meno">−</button>
+                        <input type="number" inputmode="numeric" min="1" value="${c.qta}" onchange="scriviQta(${i}, this)" onfocus="this.select()">
+                        <button type="button" onclick="cambiaQta(${i}, 1)" aria-label="Uno in più">+</button>
+                    </div>
+                </td>
+                <td><button onclick="carrello.splice(${i},1);aggiornaCarrello()" aria-label="Togli">X</button></td>
+            </tr>`;
+        });
+        cont.innerHTML = h + `</table>`;
+    }
+
+    let inCorso = false;
+    async function conferma() {
+        if (inCorso) return;
+        if (!carrello.length) return alert("Il carrello è vuoto.");
+        const entro = document.getElementById("entro").value || null;
+        const nota = document.getElementById("nota").value.trim() || null;
+        inCorso = true;
+        document.getElementById("btnConferma").disabled = true;
+        try {
+            // Se lo stesso pezzo (stesso colore e stessa data) è già in lista e non è finito, aumento quella riga
+            const { data: aperte, error } = await client.from("da_produrre")
+                .select("id, colorazioneid, quantita, nota, entro")
+                .is("completato_il", null);
+            if (error) throw error;
+            const nuove = [];
+            for (const c of carrello) {
+                const uguale = aperte.find(r => r.colorazioneid === c.idCol && (r.entro || null) === entro);
+                if (uguale) {
+                    const modifiche = { quantita: uguale.quantita + c.qta };
+                    if (nota && nota !== uguale.nota) modifiche.nota = uguale.nota ? `${uguale.nota} · ${nota}` : nota;
+                    const { error: e2 } = await client.from("da_produrre").update(modifiche).eq("id", uguale.id);
+                    if (e2) throw e2;
+                } else {
+                    nuove.push({ prodottoid: c.id, colorazioneid: c.idCol, quantita: c.qta, nota, entro });
+                }
+            }
+            if (nuove.length) {
+                const { error: e3 } = await client.from("da_produrre").insert(nuove);
+                if (e3) throw e3;
+            }
+            window.location.href = "page_da_produrre.html";
+        } catch (e) {
+            console.error(e);
+            alert("Errore: la lista non è stata aggiornata del tutto. Controlla la lista prima di riprovare.");
+            inCorso = false;
+            document.getElementById("btnConferma").disabled = false;
+        }
+    }
+
+    // Chiudi il menu colori se tocchi fuori
+    document.addEventListener("click", e => {
+        if (!e.target.closest(".color-select-display") && !e.target.closest(".color-select-options")) {
+            document.querySelectorAll(".color-select-options").forEach(m => m.style.display = "none");
+            document.querySelectorAll("tr").forEach(r => r.classList.remove("row-open"));
+        }
+    });
+</script>
+</body>
+</html>

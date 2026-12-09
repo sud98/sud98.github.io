@@ -976,3 +976,12 @@ img.foto-lavoro { cursor: zoom-in; }
 .fin-riga .stepper { margin: 4px 0; }
 .fin-riga .stepper button { width: 40px; height: 40px; }
 .fin-riga .stepper input { width: 60px; height: 40px; font-size: 18px; }
+.stepper.piccolo { gap: 4px; margin: 0; }
+.stepper.piccolo button { width: 34px; height: 34px; font-size: 18px; border-radius: 8px; }
+.stepper.piccolo input { width: 44px; height: 34px; font-size: 16px; padding: 0; }
+.prod-azioni .scarta { grid-column: 1 / -1; min-height: 36px; font-size: 14px; }
+.check-riga { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 15px; }
+.check-riga input { width: 20px; height: 20px; }
+.cart .stepper.piccolo { flex-wrap: nowrap; }
+.cart .stepper.piccolo input { width: 40px !important; min-width: 0; min-height: 30px; height: 30px; padding: 0; }
+.cart .stepper.piccolo button { width: 30px; height: 30px; min-width: 0; padding: 0; }

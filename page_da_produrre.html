@@ -34,7 +34,7 @@
 <footer class="action-bar">
     <div class="action-bar-inner">
         <button class="btn btn-secondary" id="btnTogli" onclick="togliCompletati()">Togli completati</button>
-        <button class="btn btn-primary" onclick="apriAggiungi()">＋ Aggiungi</button>
+        <button class="btn btn-primary" onclick="location.href='page_aggiungi_da_produrre.html'">＋ Aggiungi</button>
     </div>
 </footer>
 
@@ -105,7 +105,7 @@
         const pezziColore = aperte.reduce((t, x) => t + x.s.daColorare, 0);
         const completati = conStato.filter(x => x.s.completato).length;
         document.getElementById("riepilogo").textContent =
-            `${pezziLegno} pezzi di legno da fare · ${pezziColore} da colorare` + (completati ? ` · ${completati} righe completate` : "");
+            `${pezziLegno} pezzi di legno da fare · ${pezziColore} da colorare` + (completati ? ` · ${completati} ${completati === 1 ? "riga completata" : "righe completate"}` : "");
         document.getElementById("btnTogli").disabled = !completati;
 
         const filtrate = conStato.filter(({ s }) =>
@@ -164,6 +164,7 @@
             <div class="prod-azioni">
                 <button type="button" class="btn btn-secondary" ${s.daFare ? "" : "disabled"} onclick="apriLegno(${r.id})">🪵 Ho fatto…</button>
                 <button type="button" class="btn btn-primary" ${s.daColorare ? "" : "disabled"} onclick="apriFiniti(${r.id})">🎨 Ho finito…</button>
+                ${s.daColorare ? `<button type="button" class="btn btn-secondary scarta" onclick="apriScarta(${r.id})">🗑 Scarta pezzi di legno…</button>` : ""}
             </div>`}
         </article>`;
     }
@@ -257,6 +258,48 @@
         });
     }
 
+    // ---------- Scarta: pezzi di legno fatti ma non ancora finiti, venuti male ----------
+    function apriScarta(id) {
+        const r = righe.find(x => x.id === id);
+        const s = stato(r);
+        apriDialogo(`
+            <h3>🗑 Quanti pezzi di legno scarti?</h3>
+            <p class="hint">${esc(nomeProdotto(r.prodottoid) || r.descrizione)} — ${s.daColorare} pezzi di legno non ancora finiti.</p>
+            ${selettore("n_scarta", 1, s.daColorare)}
+            <label class="check-riga"><input type="checkbox" id="da_rifare" checked> Sono da rifare (restano nella lista)</label>
+            <div class="modal-buttons">
+                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
+                <button class="btn btn-danger" onclick="salvaScarta(${id})">Scarta</button>
+            </div>`);
+    }
+
+    function salvaScarta(id) {
+        esegui(async () => {
+            const n = leggiNumero("n_scarta");
+            const rifare = document.getElementById("da_rifare").checked;
+            let daEliminare = false;
+            await aggiornaRiga(id, f => {
+                const pronti = f.legno - somma(f.finiti);
+                if (n > pronti) throw new Error(`Nel frattempo è cambiato qualcosa: i pezzi di legno non finiti sono ${pronti}.`);
+                const modifiche = { legno: f.legno - n };
+                if (!rifare) {
+                    const q = f.quantita - n;
+                    if (q < 1) { daEliminare = true; return {}; }   // non resta niente da fare: tolgo la riga
+                    modifiche.quantita = q;
+                }
+                return modifiche;
+            });
+            if (daEliminare) {
+                const { error } = await client.from("da_produrre").delete().eq("id", id);
+                if (error) throw error;
+                righe = righe.filter(r => r.id !== id);
+            }
+            chiudiDialogo();
+            avviso(`Scartati ${n} pezzi di legno` + (rifare ? ": da rifare" : ""));
+            mostra();
+        });
+    }
+
     // ---------- Lei: pezzi finiti, con il colore (può cambiare idea rispetto al colore previsto) ----------
     let coloreScelto = null;
 
@@ -320,82 +363,9 @@
         });
     }
 
-    // ---------- Aggiungi una riga ----------
-    function apriAggiungi() {
-        const lista = Object.values(prodotti)
-            .sort((a, b) => nomeProdotto(a.id).localeCompare(nomeProdotto(b.id), "it"))
-            .map(p => `<option value="${esc(p.id)}">${esc(nomeProdotto(p.id))}${p.prodotto && p.descrizione ? " (" + esc(p.prodotto.toLowerCase()) + ")" : ""}</option>`)
-            .join("");
-        apriDialogo(`
-            <h3>＋ Da produrre</h3>
-            <div class="field">
-                <label for="a_prodotto">Cosa</label>
-                <select id="a_prodotto" onchange="cambiaProdottoNuovo()">
-                    <option value="">Scegli dal catalogo…</option>
-                    <option value="${SU_MISURA}">✏️ Lavoro su misura (scrivo io)</option>
-                    ${lista}
-                </select>
-            </div>
-            <div class="field" id="campoLibero" hidden>
-                <label for="a_descrizione">Descrizione</label>
-                <input type="text" id="a_descrizione" placeholder="Es. Insegna &quot;Casa Rossi&quot;">
-            </div>
-            <div class="field" id="campoColore" hidden>
-                <label for="a_colore">Colore previsto</label>
-                <select id="a_colore"></select>
-            </div>
-            <div class="field">
-                <label>Quanti</label>
-                ${selettore("a_quantita", 1)}
-            </div>
-            <div class="field">
-                <label for="a_nota">Nota (facoltativa)</label>
-                <input type="text" id="a_nota" placeholder="Es. 5 piccoli e 5 grandi">
-            </div>
-            <div class="field">
-                <label for="a_entro">Entro quando (facoltativo)</label>
-                <input type="date" id="a_entro">
-            </div>
-            <div class="modal-buttons">
-                <button class="btn btn-secondary" onclick="chiudiDialogo()">Annulla</button>
-                <button class="btn btn-primary" onclick="salvaNuova()">Aggiungi</button>
-            </div>`);
-    }
-
     function opzioniColore(prodottoid, scelto) {
         return `<option value="">Lo decido dopo</option>` + (coloriDi[prodottoid] || [])
             .map(c => `<option value="${esc(c.id)}"${c.id === scelto ? " selected" : ""}>${esc(c.descrizione || c.id)}</option>`).join("");
-    }
-
-    function cambiaProdottoNuovo() {
-        const p = document.getElementById("a_prodotto").value;
-        document.getElementById("campoLibero").hidden = p !== SU_MISURA;
-        const conColori = p && p !== SU_MISURA && (coloriDi[p] || []).length;
-        document.getElementById("campoColore").hidden = !conColori;
-        if (conColori) document.getElementById("a_colore").innerHTML = opzioniColore(p);
-    }
-
-    function salvaNuova() {
-        esegui(async () => {
-            const p = document.getElementById("a_prodotto").value;
-            if (!p) throw new Error("Scegli cosa produrre.");
-            const descrizione = document.getElementById("a_descrizione").value.trim();
-            if (p === SU_MISURA && !descrizione) throw new Error("Scrivi cosa produrre.");
-            const nuova = {
-                prodottoid: p === SU_MISURA ? null : p,
-                descrizione: p === SU_MISURA ? descrizione : null,
-                colorazioneid: p === SU_MISURA ? null : (document.getElementById("a_colore").value || null),
-                quantita: leggiNumero("a_quantita"),
-                nota: document.getElementById("a_nota").value.trim() || null,
-                entro: document.getElementById("a_entro").value || null
-            };
-            const { data, error } = await client.from("da_produrre").insert(nuova).select("*").single();
-            if (error) throw error;
-            righe.push(data);
-            chiudiDialogo();
-            avviso("Aggiunto alla lista");
-            mostra();
-        });
     }
 
     // ---------- Modifica una riga (tocca la foto o il nome) ----------
