@@ -935,3 +935,10 @@ img.foto-lavoro { cursor: zoom-in; }
 .proposte-lista { display: flex; flex-direction: column; gap: 8px; }
 .proposte .mercato-grid { padding: 0; }
 .mercato-item b .qta { display: inline; margin: 0; font: inherit; color: inherit; }
+
+/* ---------- Vendite: prezzo modificabile ---------- */
+.prezzo-edit {
+    display: inline-block; min-width: 3.5em; padding: 2px 4px; border-radius: 6px;
+    cursor: text; text-decoration: underline dotted var(--muted); text-underline-offset: 4px;
+}
+.prezzo-edit:focus { outline: 2px solid var(--accent); text-decoration: none; background: var(--surface); }

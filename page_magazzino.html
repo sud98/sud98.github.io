@@ -31,6 +31,12 @@
         <select id="f_prodotto" onchange="mostra()">
             <option value="">Tutti i prodotti</option>
         </select>
+        <select id="f_tipologia" onchange="mostra()">
+            <option value="">Tutte le tipologie</option>
+        </select>
+        <select id="f_tema" onchange="mostra()">
+            <option value="">Tutti i temi</option>
+        </select>
         <input type="text" id="f_testo" placeholder="Cerca..." oninput="mostra()">
     </div>
     <p class="hint" id="riepilogo">Usa − e + oppure tocca il numero per scriverlo. Ogni vendita toglie un pezzo da sola.</p>
@@ -53,7 +59,7 @@
     async function carica() {
         const [{ data: col, error: e1 }, { data: prod, error: e2 }, { data: mag, error: e3 }] = await Promise.all([
             client.from("colorazioni").select("id, prodottoid, descrizione, percorsoimmagine").order("id"),
-            client.from("prodotti").select("id, prodotto, descrizione"),
+            client.from("prodotti").select("id, prodotto, tipologia, tema, descrizione"),
             client.from("magazzino").select("id, quantita")
         ]);
         if (e1 || e2 || e3) {
@@ -73,28 +79,45 @@
                 id: c.id,
                 foto: c.percorsoimmagine,
                 tipo: p.prodotto || "",
+                tipologia: p.tipologia || "",
+                tema: p.tema || "",
                 desc: [p.descrizione, c.descrizione].filter(Boolean).join(" · ") || c.id,
                 qta: quantita[c.id] ?? 0
             };
         });
 
-        const sel = document.getElementById("f_prodotto");
-        [...new Set(righe.map(r => r.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")).forEach(t => {
+        // Stessi filtri della pagina Vendite
+        riempiFiltro("f_prodotto", prod.map(p => p.prodotto));
+        riempiFiltro("f_tipologia", prod.map(p => p.tipologia));
+        riempiFiltro("f_tema", prod.map(p => p.tema));
+        mostra();
+    }
+
+    function riempiFiltro(id, valori) {
+        const sel = document.getElementById(id);
+        const scelto = sel.value;
+        sel.length = 1;
+        [...new Set(valori.filter(Boolean))].sort((a, b) => a.localeCompare(b, "it")).forEach(v => {
             const opt = document.createElement("option");
-            opt.value = t;
-            opt.textContent = t.charAt(0) + t.slice(1).toLowerCase();
+            opt.value = v;
+            opt.textContent = v;
             sel.appendChild(opt);
         });
-        mostra();
+        sel.value = scelto;
+        if (sel.value !== scelto) sel.value = "";
     }
 
     function mostra() {
         const box = document.getElementById("lista");
         const fTipo = document.getElementById("f_prodotto").value;
+        const fTipologia = document.getElementById("f_tipologia").value;
+        const fTema = document.getElementById("f_tema").value;
         const fTesto = document.getElementById("f_testo").value.trim().toLowerCase();
 
         const lista = righe
             .filter(r => !fTipo || r.tipo === fTipo)
+            .filter(r => !fTipologia || r.tipologia === fTipologia)
+            .filter(r => !fTema || r.tema === fTema)
             .filter(r => !fTesto || r.desc.toLowerCase().includes(fTesto) || r.id.toLowerCase().includes(fTesto))
             .filter(r => vista === "tutti" || (vista === "disponibili" ? r.qta > 0 : r.qta <= 0));
 

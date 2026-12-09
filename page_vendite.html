@@ -167,7 +167,7 @@
             const fTema = document.getElementById("filtro_tema").value;
             const fTesto = document.getElementById("filtro_testo").value.trim().toLowerCase();
 
-            const lista = vendite.filter(v => {
+            listaVisibile = vendite.filter(v => {
                 const info = infoColore[v.colorazioneid] || {};
                 if (fProd && info.prodotto !== fProd) return false;
                 if (fTip  && info.tipologia !== fTip) return false;
@@ -177,12 +177,16 @@
                 return true;
             });
 
-            const totale = lista.reduce((s, v) => s + Number(v.prezzo || 0), 0);
-            document.getElementById("riepilogo").textContent =
-                `${lista.length} ${lista.length === 1 ? "vendita" : "vendite"} · € ${totale.toFixed(2)}. Tocca una vendita per selezionarla.`;
-
-            document.getElementById("tabella").innerHTML = generaHTMLTabella(lista, mappaColorazioni);
+            aggiornaRiepilogo();
+            document.getElementById("tabella").innerHTML = generaHTMLTabella(listaVisibile, mappaColorazioni);
             rigaSelezionata = null;
+        }
+
+        let listaVisibile = [];
+        function aggiornaRiepilogo() {
+            const totale = listaVisibile.reduce((s, v) => s + Number(v.prezzo || 0), 0);
+            document.getElementById("riepilogo").textContent =
+                `${listaVisibile.length} ${listaVisibile.length === 1 ? "vendita" : "vendite"} · € ${totale.toFixed(2)}. Tocca una vendita per selezionarla, tocca il prezzo per cambiarlo.`;
         }
 
         function generaHTMLTabella(dati, mappaColorazioni) {
@@ -207,12 +211,40 @@
                         <div class="sub dest">${riga.destinatario ?? ""}</div>
                         <div class="sub">${soloData}</div>
                     </td>
-                    <td class="num prezzo">€ ${prezzo}</td>
+                    <td class="num prezzo">€ <span class="prezzo-edit" contenteditable="true" inputmode="decimal"
+                        onblur="salvaPrezzo(${riga.id}, this)"
+                        onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">${prezzo}</span></td>
                 </tr>`;
             }
 
             html += "</tbody></table>";
             return html;
+        }
+
+        // Prezzo modificabile: tocca il prezzo, scrivi e premi Invio (o tocca fuori)
+        async function salvaPrezzo(id, el) {
+            const v = vendite.find(x => x.id === id);
+            if (!v) return;
+            const prima = Number(v.prezzo ?? 0);
+            const nuovo = parseFloat(el.textContent.trim().replace("€", "").replace(",", "."));
+            if (isNaN(nuovo) || nuovo < 0) {
+                alert("Prezzo non valido");
+                el.textContent = prima.toFixed(2);
+                return;
+            }
+            if (Math.abs(nuovo - prima) < 0.005) {          // non è cambiato: nessuna scrittura
+                el.textContent = prima.toFixed(2);
+                return;
+            }
+            const { error } = await client.from("vendite").update({ prezzo: nuovo }).eq("id", id);
+            if (error) {
+                alert("Prezzo non salvato.");
+                el.textContent = prima.toFixed(2);
+                return;
+            }
+            v.prezzo = nuovo;
+            el.textContent = nuovo.toFixed(2);
+            aggiornaRiepilogo();
         }
 
         function selezionaRiga(tr) {
