@@ -987,3 +987,9 @@ img.foto-lavoro { cursor: zoom-in; }
 .cart .stepper.piccolo input { width: 40px !important; min-width: 0; min-height: 30px; height: 30px; padding: 0; }
 .cart .stepper.piccolo button { width: 30px; height: 30px; min-width: 0; padding: 0; }
 .ha-nota { font-size: 13px; margin-left: 2px; }
+
+/* Foto intere (non tagliate) in Mercatino, Ho prodotto e Da produrre */
+.mercato-item img,
+.prod-testa img,
+.colore-opz img { object-fit: contain; background: var(--surface-2); }
+.prod-testa img, .prod-testa .no-img { width: 72px; height: 72px; }
