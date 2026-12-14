@@ -37,7 +37,7 @@
         </div>
         <p class="salvato full" id="info_salvato" aria-live="polite"></p>
     </div>
-    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca due volte il prodotto per la nota. Sui lavori personalizzati tocca 📷 per aggiungere la foto.</p>
+    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca una riga e poi Descrizione (📝 = ce l'ha). Sui lavori personalizzati tocca 📷 per aggiungere la foto.</p>
     <div class="table-wrap wide">
         <table id="table_dettaglio">
             <thead>
@@ -57,13 +57,13 @@
 <footer class="action-bar">
     <div class="action-bar-inner">
         <button class="btn btn-danger" onclick="eliminaRiga()">Elimina riga</button>
-        <button class="btn btn-secondary" onclick="inviaRiepilogo()">Riepilogo</button>
+        <button class="btn btn-secondary" onclick="apriDescrizione()">Descrizione</button>
         <button class="btn btn-primary" onclick="aggiungiRiga()">+ Aggiungi</button>
     </div>
 </footer>
 <div id="notaModal" class="modal">
     <div class="modal-content">
-        <h3>Nota</h3>
+        <h3>Descrizione</h3>
         <textarea id="notaEditor" rows="6"></textarea>
         <div class="modal-buttons">
             <button class="btn btn-secondary" onclick="chiudiNota()">Chiudi</button>
@@ -216,7 +216,7 @@
                 <td class="img-cell" data-foto-riga="${row.id}">${imgTag}</td>
 
                 <td ondblclick="apriNota('${row.id}')">
-                    ${esc(row.colorazioneid)}
+                    ${esc(row.colorazioneid)}${row.nota && row.nota.trim() ? ' <span class="ha-nota" title="Ha una descrizione">📝</span>' : ''}
                 </td>
 
                 <td contenteditable="true"
@@ -295,6 +295,15 @@
             }
         }
         window.open("https://wa.me/?text=" + encodeURIComponent(testo), "_blank");
+    }
+
+    // Pulsante "Descrizione": mostra (e permette di cambiare) la descrizione della riga selezionata
+    function apriDescrizione() {
+        if (!selezionata) {
+            alert("Tocca prima una riga, poi premi Descrizione.");
+            return;
+        }
+        apriNota(selezionata.id);
     }
 
     function apriNota(id) {
