@@ -37,7 +37,7 @@
         </div>
         <p class="salvato full" id="info_salvato" aria-live="polite"></p>
     </div>
-    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca una riga e poi Descrizione (📝 = ce l'ha). Sui lavori personalizzati tocca 📷 per aggiungere la foto.</p>
+    <p class="hint">Tocca ✔ / ✘ per aggiornare. Tocca il prezzo per modificarlo, tocca una riga e poi Descrizione (📝 = ce l'ha; sui lavori personalizzati puoi correggere anche il nome). Sui lavori personalizzati tocca 📷 per aggiungere la foto.</p>
     <div class="table-wrap wide">
         <table id="table_dettaglio">
             <thead>
@@ -64,7 +64,11 @@
 <div id="notaModal" class="modal">
     <div class="modal-content">
         <h3>Descrizione</h3>
-        <textarea id="notaEditor" rows="6"></textarea>
+        <div class="field" id="campoNomeLavoro" hidden>
+            <label for="nomeLavoro">Prodotto</label>
+            <input type="text" id="nomeLavoro" autocomplete="off">
+        </div>
+        <textarea id="notaEditor" rows="6" aria-label="Descrizione"></textarea>
         <div class="modal-buttons">
             <button class="btn btn-secondary" onclick="chiudiNota()">Chiudi</button>
             <button class="btn btn-primary" onclick="salvaNota()">Salva</button>
@@ -190,6 +194,7 @@
         if (!fotoLavori) fotoLavori = await elencoFotoLavori(db, "ordini");
 
         tbody.innerHTML = "";
+        inCatalogo = new Set(Object.keys(fotoDi));
 
         for (const row of righeCache) {
 
@@ -306,22 +311,50 @@
         apriNota(selezionata.id);
     }
 
+    let inCatalogo = new Set();   // colorazioni del catalogo: le altre righe sono lavori personalizzati
+
     function apriNota(id) {
         rigaNotaSelezionata = id;
-        document.getElementById("notaEditor").value = rigaDa(id)?.nota || "";
+        const riga = rigaDa(id);
+        document.getElementById("notaEditor").value = riga?.nota || "";
+        // Sui lavori personalizzati si può correggere anche il nome del prodotto
+        const personalizzato = riga && !inCatalogo.has(riga.colorazioneid);
+        document.getElementById("campoNomeLavoro").hidden = !personalizzato;
+        document.getElementById("nomeLavoro").value = personalizzato ? (riga.colorazioneid || "") : "";
         document.getElementById("notaModal").style.display = "flex";
     }
 
+    let salvataggioNota = false;
     async function salvaNota() {
+        if (salvataggioNota) return;
+        const riga = rigaDa(rigaNotaSelezionata);
+        if (!riga) return chiudiNota();
         const nuovaNota = document.getElementById("notaEditor").value;
+        const modifiche = {};
+        if (nuovaNota !== (riga.nota || "")) modifiche.nota = nuovaNota;
 
-        await db
-            .from("ordine_dettaglio")
-            .update({ nota: nuovaNota })
-            .eq("id", rigaNotaSelezionata);
+        const personalizzato = !document.getElementById("campoNomeLavoro").hidden;
+        const nuovoNome = document.getElementById("nomeLavoro").value.trim();
+        if (personalizzato) {
+            if (!nuovoNome) return alert("Scrivi il nome del prodotto.");
+            if (nuovoNome !== riga.colorazioneid) modifiche.colorazioneid = nuovoNome;
+        }
+        if (!Object.keys(modifiche).length) return chiudiNota();   // niente di cambiato: nessuna scrittura
 
-        chiudiNota();
-        loadDettaglio();
+        salvataggioNota = true;
+        try {
+            const { error } = await db.from("ordine_dettaglio").update(modifiche).eq("id", riga.id);
+            if (error) return alert("Non salvato.");
+            // Riga già pagata: cambio il nome anche nella vendita, così la foto del lavoro e le statistiche restano collegate
+            if (modifiche.colorazioneid && riga.pagato) {
+                const vendita = await trovaVendita(riga.colorazioneid, destinatarioOrdine, riga.prezzo);
+                if (vendita) await db.from("vendite").update({ colorazioneid: modifiche.colorazioneid }).eq("id", vendita.id);
+            }
+            chiudiNota();
+            loadDettaglio();
+        } finally {
+            salvataggioNota = false;
+        }
     }
 
     function chiudiNota() {
