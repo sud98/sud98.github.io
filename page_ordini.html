@@ -15,11 +15,13 @@
     <link rel="stylesheet" href="style.css">
     <script src="app.js?v=8" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
 </head>
 <body class="app-list">
 <header class="app-header">
     <a class="icon-btn" href="index.html" aria-label="Torna alla home"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
     <h1>Ordini</h1>
+    <button class="header-link" id="btnExcel" onclick="creaExcel()">Excel</button>
 </header>
 <main class="page">
     <div class="filters cols-3">
@@ -294,6 +296,150 @@
     }
     function apriDettaglioOrdine(ordineID) {
         window.location.href = "page_ordine_dettaglio.html?id=" + ordineID;
+    }
+
+    // ---------- Excel con tutte le righe degli ordini aperti ----------
+    // Foglio 1 "Da fare insieme": i pezzi uguali raggruppati, per farli in un colpo solo.
+    // Foglio 2 "Righe": ogni riga di ogni ordine, per scadenza.
+    const suIPhone = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    let excelPronto = null;   // su iPhone la condivisione va aperta con un secondo tocco
+
+    async function creaExcel() {
+        const btn = document.getElementById("btnExcel");
+        if (excelPronto) {
+            const f = excelPronto;
+            excelPronto = null;
+            btn.textContent = "Excel";
+            return salvaFile(f);
+        }
+        if (typeof XLSX === "undefined") return alert("Excel non ancora pronto: riprova tra un attimo (serve la connessione).");
+        btn.disabled = true;
+        btn.textContent = "Preparo…";
+        try {
+            const { data: ordini, error: e1 } = await db.from("ordini")
+                .select("id, destinatario, scadenza_consegna, stato").neq("stato", "CONSEGNATO");
+            if (e1) throw e1;
+            if (!ordini.length) return alert("Non ci sono ordini aperti.");
+            const ordineDi = {};
+            for (const o of ordini) ordineDi[o.id] = o;
+
+            const { data: righe, error: e2 } = await db.from("ordine_dettaglio")
+                .select("*").in("ordineid", ordini.map(o => o.id)).eq("consegnato", false);
+            if (e2) throw e2;
+            if (!righe.length) return alert("Gli ordini aperti non hanno righe da fare.");
+
+            const codici = [...new Set(righe.map(r => r.colorazioneid).filter(Boolean))];
+            const { data: colori, error: e3 } = await db.from("colorazioni")
+                .select("id, prodottoid, descrizione").in("id", codici);
+            if (e3) throw e3;
+            const coloreDi = {};
+            for (const c of colori) coloreDi[c.id] = c;
+            const pids = [...new Set(colori.map(c => c.prodottoid).filter(Boolean))];
+            const prodottoDi = {};
+            if (pids.length) {
+                const { data: prod, error: e4 } = await db.from("prodotti")
+                    .select("id, prodotto, descrizione").in("id", pids);
+                if (e4) throw e4;
+                for (const p of prod) prodottoDi[p.id] = p;
+            }
+
+            const data = d => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString("it-IT") : "";
+            const info = r => {
+                const c = coloreDi[r.colorazioneid];
+                const p = c && prodottoDi[c.prodottoid];
+                return c
+                    ? { tipo: p?.prodotto || "", prodotto: p?.descrizione || p?.prodotto || c.prodottoid || "", colore: c.descrizione || "", codice: c.id, catalogo: true }
+                    : { tipo: "Personalizzato", prodotto: r.colorazioneid || "", colore: "", codice: "", catalogo: false };
+            };
+
+            // Foglio "Righe"
+            const elenco = righe.map(r => ({ r, o: ordineDi[r.ordineid], i: info(r) }))
+                .sort((a, b) => (a.o.scadenza_consegna || "9999").localeCompare(b.o.scadenza_consegna || "9999")
+                    || (a.o.destinatario || "").localeCompare(b.o.destinatario || "", "it"));
+            const fRighe = elenco.map(({ r, o, i }) => ({
+                "Scadenza": data(o.scadenza_consegna),
+                "Destinatario": o.destinatario || "",
+                "Tipo": i.tipo,
+                "Prodotto": i.prodotto,
+                "Colore": i.colore,
+                "Codice": i.codice,
+                "Descrizione": r.nota || "",
+                "Prezzo": Number(r.prezzo || 0),
+                "Preparato": r.preparato ? "Sì" : "",
+                "Pagato": r.pagato ? "Sì" : ""
+            }));
+
+            // Foglio "Da fare insieme": solo i pezzi non ancora preparati, raggruppati per codice
+            const gruppi = {};
+            for (const { r, o, i } of elenco) {
+                if (r.preparato) continue;
+                const chiave = i.catalogo ? "c:" + i.codice : "p:" + r.id;   // i personalizzati restano uno per riga
+                const g = gruppi[chiave] ||= { i, quanti: 0, chi: {}, scadenza: null, note: [] };
+                g.quanti++;
+                g.chi[o.destinatario || "?"] = (g.chi[o.destinatario || "?"] || 0) + 1;
+                if (o.scadenza_consegna && (!g.scadenza || o.scadenza_consegna < g.scadenza)) g.scadenza = o.scadenza_consegna;
+                if (r.nota && r.nota.trim()) g.note.push(r.nota.trim());
+            }
+            const fInsieme = Object.values(gruppi)
+                .sort((a, b) => (a.i.catalogo === b.i.catalogo ? 0 : a.i.catalogo ? -1 : 1)
+                    || a.i.tipo.localeCompare(b.i.tipo, "it") || a.i.prodotto.localeCompare(b.i.prodotto, "it")
+                    || a.i.colore.localeCompare(b.i.colore, "it"))
+                .map(g => ({
+                    "Tipo": g.i.tipo,
+                    "Prodotto": g.i.prodotto,
+                    "Colore": g.i.colore,
+                    "Codice": g.i.codice,
+                    "Quanti": g.quanti,
+                    "Per chi": Object.entries(g.chi).map(([n, q]) => q > 1 ? `${n} (${q})` : n).join(", "),
+                    "Prima scadenza": data(g.scadenza),
+                    "Descrizione": g.note.join(" | ")
+                }));
+
+            const libro = XLSX.utils.book_new();
+            const foglio = (righeFoglio, larghezze, nome) => {
+                const ws = righeFoglio.length ? XLSX.utils.json_to_sheet(righeFoglio) : XLSX.utils.aoa_to_sheet([["Niente da fare 🎉"]]);
+                ws["!cols"] = larghezze.map(w => ({ wch: w }));
+                XLSX.utils.book_append_sheet(libro, ws, nome);
+            };
+            foglio(fInsieme, [14, 26, 16, 12, 8, 34, 14, 40], "Da fare insieme");
+            foglio(fRighe, [12, 20, 14, 26, 16, 12, 40, 8, 10, 8], "Righe");
+
+            const oggi = new Date().toISOString().slice(0, 10);
+            const file = new File([XLSX.write(libro, { bookType: "xlsx", type: "array" })], `GE WoodArt ordini aperti ${oggi}.xlsx`,
+                { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+            if (suIPhone) {
+                excelPronto = file;
+                btn.textContent = "Salva il file";
+            } else {
+                btn.textContent = "Excel";
+                await salvaFile(file);
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Errore nel creare l'Excel: " + (e.message || e));
+            btn.textContent = "Excel";
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function salvaFile(file) {
+        if (suIPhone && navigator.canShare?.({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file] });
+                return;
+            } catch (e) {
+                if (e.name === "AbortError") return;
+            }
+        }
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
     }
 </script>
 
