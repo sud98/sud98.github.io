@@ -24,6 +24,11 @@
     <button class="header-link" id="btnExcel" onclick="creaExcel()">Excel</button>
 </header>
 <main class="page">
+    <div class="tabs two" role="tablist">
+        <button class="tab active" id="tabOrdini" onclick="cambiaVista('ordini')">Ordini</button>
+        <button class="tab" id="tabProdotti" onclick="cambiaVista('prodotti')">Prodotti da fare</button>
+    </div>
+    <div class="vista" id="vistaOrdini">
     <div class="filters cols-3">
         <input class="full" type="text" id="filtro_destinatario" placeholder="Cerca destinatario..." oninput="filterOrdini()">
         <select id="filtro_stato" onchange="filterOrdini()">
@@ -48,8 +53,14 @@
             <tbody><tr><td colspan="4" class="loading">Caricamento…</td></tr></tbody>
         </table>
     </div>
+    </div>
+    <div class="vista" id="vistaProdotti" hidden>
+        <input type="text" id="cercaProdotti" placeholder="Cerca prodotto, colore o destinatario..." oninput="mostraProdotti()">
+        <p class="hint" id="riepilogoProdotti">Caricamento…</p>
+        <div class="lista-prod" id="listaProdotti"></div>
+    </div>
 </main>
-<footer class="action-bar">
+<footer class="action-bar" id="barraOrdini">
     <div class="action-bar-inner">
         <button class="btn btn-danger" onclick="eliminaOrdine()">Elimina</button>
         <button class="btn btn-secondary" onclick="apriOrdineSelezionato()">Apri</button>
@@ -298,6 +309,132 @@
         window.location.href = "page_ordine_dettaglio.html?id=" + ordineID;
     }
 
+    // ---------- Righe degli ordini aperti (per l'elenco "Prodotti da fare" e per l'Excel) ----------
+    const dataIt = d => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString("it-IT") : "";
+
+    // elenco = tutte le righe non consegnate, per scadenza
+    // gruppi = solo i pezzi ancora da preparare, quelli uguali messi insieme
+    async function raccogliRighe() {
+        const leggi = async q => { const { data, error } = await q; if (error) throw error; return data; };
+
+        const ordini = await leggi(db.from("ordini")
+            .select("id, destinatario, scadenza_consegna, stato").neq("stato", "CONSEGNATO"));
+        if (!ordini.length) return { elenco: [], gruppi: [] };
+        const ordineDi = {};
+        for (const o of ordini) ordineDi[o.id] = o;
+
+        const righe = await leggi(db.from("ordine_dettaglio")
+            .select("*").in("ordineid", ordini.map(o => o.id)).eq("consegnato", false));
+
+        const coloreDi = {}, prodottoDi = {};
+        const codici = [...new Set(righe.map(r => r.colorazioneid).filter(Boolean))];
+        if (codici.length) {
+            const colori = await leggi(db.from("colorazioni")
+                .select("id, prodottoid, descrizione, percorsoimmagine").in("id", codici));
+            for (const c of colori) coloreDi[c.id] = c;
+            const pids = [...new Set(colori.map(c => c.prodottoid).filter(Boolean))];
+            if (pids.length) {
+                const prod = await leggi(db.from("prodotti").select("id, prodotto, descrizione").in("id", pids));
+                for (const p of prod) prodottoDi[p.id] = p;
+            }
+        }
+
+        const info = r => {
+            const c = coloreDi[r.colorazioneid];
+            const p = c && prodottoDi[c.prodottoid];
+            return c
+                ? { tipo: p?.prodotto || "", prodotto: p?.descrizione || p?.prodotto || c.prodottoid || "", colore: c.descrizione || "", codice: c.id, foto: c.percorsoimmagine || "", catalogo: true }
+                : { tipo: "Personalizzato", prodotto: r.colorazioneid || "", colore: "", codice: "", foto: "", catalogo: false };
+        };
+
+        const elenco = righe.map(r => ({ r, o: ordineDi[r.ordineid], i: info(r) }))
+            .sort((a, b) => (a.o.scadenza_consegna || "9999").localeCompare(b.o.scadenza_consegna || "9999")
+                || (a.o.destinatario || "").localeCompare(b.o.destinatario || "", "it"));
+
+        const perChiave = {};
+        for (const { r, o, i } of elenco) {
+            if (r.preparato) continue;
+            const chiave = i.catalogo ? "c:" + i.codice : "p:" + r.id;   // i personalizzati restano uno per riga
+            const g = perChiave[chiave] ||= { i, rigaId: r.id, quanti: 0, chi: [], scadenza: o.scadenza_consegna || null, note: [] };
+            g.quanti++;
+            const gia = g.chi.find(x => x.ordineId === o.id);
+            if (gia) gia.quanti++;
+            else g.chi.push({ ordineId: o.id, nome: o.destinatario || "?", scadenza: o.scadenza_consegna, quanti: 1 });
+            if (r.nota && r.nota.trim()) g.note.push(r.nota.trim());
+        }
+        const gruppi = Object.values(perChiave)
+            .sort((a, b) => Number(b.i.catalogo) - Number(a.i.catalogo)
+                || a.i.tipo.localeCompare(b.i.tipo, "it") || a.i.prodotto.localeCompare(b.i.prodotto, "it")
+                || a.i.colore.localeCompare(b.i.colore, "it"));
+        return { elenco, gruppi };
+    }
+
+    // ---------- Vista "Prodotti da fare" ----------
+    const esc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    let gruppiDaFare = null;
+    let fotoLavori = new Set();
+
+    function cambiaVista(vista) {
+        const prodotti = vista === "prodotti";
+        document.getElementById("tabOrdini").classList.toggle("active", !prodotti);
+        document.getElementById("tabProdotti").classList.toggle("active", prodotti);
+        document.getElementById("vistaOrdini").hidden = prodotti;
+        document.getElementById("vistaProdotti").hidden = !prodotti;
+        document.getElementById("barraOrdini").hidden = prodotti;   // Elimina / Apri / Nuovo valgono solo per gli ordini
+        if (prodotti) caricaProdotti();
+    }
+
+    async function caricaProdotti() {
+        try {
+            const { gruppi } = await raccogliRighe();
+            if (gruppi.some(g => !g.i.catalogo)) fotoLavori = await elencoFotoLavori(db, "ordini");
+            gruppiDaFare = gruppi;
+            mostraProdotti();
+        } catch (e) {
+            console.error(e);
+            gruppiDaFare = null;
+            document.getElementById("listaProdotti").innerHTML = "";
+            document.getElementById("riepilogoProdotti").textContent = "Errore nel caricamento: controlla la connessione e riprova.";
+        }
+    }
+
+    function mostraProdotti() {
+        if (!gruppiDaFare) return;
+        const testo = document.getElementById("cercaProdotti").value.trim().toLowerCase();
+        const lista = gruppiDaFare.filter(g => !testo ||
+            [g.i.tipo, g.i.prodotto, g.i.colore, g.i.codice, ...g.note, ...g.chi.map(x => x.nome)]
+                .some(t => String(t).toLowerCase().includes(testo)));
+
+        const pezzi = lista.reduce((t, g) => t + g.quanti, 0);
+        document.getElementById("riepilogoProdotti").textContent = lista.length
+            ? `${pezzi} ${pezzi === 1 ? "pezzo" : "pezzi"} da fare · ${lista.length} ${lista.length === 1 ? "prodotto" : "prodotti"}. Tocca un nome per aprire l'ordine.`
+            : "";
+        document.getElementById("listaProdotti").innerHTML = lista.length
+            ? lista.map(schedaProdotto).join("")
+            : `<p class="vuoto">${testo ? "Nessun prodotto trovato." : "Niente da fare: è tutto preparato 🎉"}</p>`;
+    }
+
+    function schedaProdotto(g) {
+        const foto = g.i.foto || (fotoLavori.has(String(g.rigaId)) ? urlFotoLavoro("ordini", g.rigaId) : "");
+        const avviso = g.scadenza ? avvisoScadenza({ stato: "", scadenza_consegna: g.scadenza }) : null;
+        return `
+        <article class="prod-card">
+            <div class="prod-testa fissa">
+                ${foto ? `<img src="${esc(foto)}" alt="" loading="lazy">` : `<div class="no-img"></div>`}
+                <div class="prod-titolo">
+                    <strong>${esc(g.i.prodotto)}</strong>
+                    <span class="previsto">${esc(g.i.catalogo ? g.i.colore || g.i.codice : "Personalizzato")}</span>
+                    ${g.note.map(n => `<span class="nota">${esc(n)}</span>`).join("")}
+                    ${g.scadenza ? `<span class="scad ${avviso ? avviso.classe : ""}">Prima consegna: ${dataIt(g.scadenza)}</span>` : ""}
+                </div>
+                <span class="prod-tot">${g.quanti}</span>
+            </div>
+            <div class="per-chi">
+                ${g.chi.map(x => `<button type="button" onclick="apriDettaglioOrdine(${Number(x.ordineId)})">${esc(x.nome)}${x.quanti > 1 ? ` × ${x.quanti}` : ""}</button>`).join("")}
+            </div>
+        </article>`;
+    }
+
     // ---------- Excel con tutte le righe degli ordini aperti ----------
     // Foglio 1 "Da fare insieme": i pezzi uguali raggruppati, per farli in un colpo solo.
     // Foglio 2 "Righe": ogni riga di ogni ordine, per scadenza.
@@ -317,46 +454,14 @@
         btn.disabled = true;
         btn.textContent = "Preparo…";
         try {
-            const { data: ordini, error: e1 } = await db.from("ordini")
-                .select("id, destinatario, scadenza_consegna, stato").neq("stato", "CONSEGNATO");
-            if (e1) throw e1;
-            if (!ordini.length) return alert("Non ci sono ordini aperti.");
-            const ordineDi = {};
-            for (const o of ordini) ordineDi[o.id] = o;
-
-            const { data: righe, error: e2 } = await db.from("ordine_dettaglio")
-                .select("*").in("ordineid", ordini.map(o => o.id)).eq("consegnato", false);
-            if (e2) throw e2;
-            if (!righe.length) return alert("Gli ordini aperti non hanno righe da fare.");
-
-            const codici = [...new Set(righe.map(r => r.colorazioneid).filter(Boolean))];
-            const { data: colori, error: e3 } = await db.from("colorazioni")
-                .select("id, prodottoid, descrizione").in("id", codici);
-            if (e3) throw e3;
-            const coloreDi = {};
-            for (const c of colori) coloreDi[c.id] = c;
-            const pids = [...new Set(colori.map(c => c.prodottoid).filter(Boolean))];
-            const prodottoDi = {};
-            if (pids.length) {
-                const { data: prod, error: e4 } = await db.from("prodotti")
-                    .select("id, prodotto, descrizione").in("id", pids);
-                if (e4) throw e4;
-                for (const p of prod) prodottoDi[p.id] = p;
+            const { elenco, gruppi } = await raccogliRighe();
+            if (!elenco.length) {
+                btn.textContent = "Excel";
+                return alert("Gli ordini aperti non hanno righe da fare.");
             }
-
-            const data = d => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString("it-IT") : "";
-            const info = r => {
-                const c = coloreDi[r.colorazioneid];
-                const p = c && prodottoDi[c.prodottoid];
-                return c
-                    ? { tipo: p?.prodotto || "", prodotto: p?.descrizione || p?.prodotto || c.prodottoid || "", colore: c.descrizione || "", codice: c.id, catalogo: true }
-                    : { tipo: "Personalizzato", prodotto: r.colorazioneid || "", colore: "", codice: "", catalogo: false };
-            };
+            const data = dataIt;
 
             // Foglio "Righe"
-            const elenco = righe.map(r => ({ r, o: ordineDi[r.ordineid], i: info(r) }))
-                .sort((a, b) => (a.o.scadenza_consegna || "9999").localeCompare(b.o.scadenza_consegna || "9999")
-                    || (a.o.destinatario || "").localeCompare(b.o.destinatario || "", "it"));
             const fRighe = elenco.map(({ r, o, i }) => ({
                 "Scadenza": data(o.scadenza_consegna),
                 "Destinatario": o.destinatario || "",
@@ -370,31 +475,17 @@
                 "Pagato": r.pagato ? "Sì" : ""
             }));
 
-            // Foglio "Da fare insieme": solo i pezzi non ancora preparati, raggruppati per codice
-            const gruppi = {};
-            for (const { r, o, i } of elenco) {
-                if (r.preparato) continue;
-                const chiave = i.catalogo ? "c:" + i.codice : "p:" + r.id;   // i personalizzati restano uno per riga
-                const g = gruppi[chiave] ||= { i, quanti: 0, chi: {}, scadenza: null, note: [] };
-                g.quanti++;
-                g.chi[o.destinatario || "?"] = (g.chi[o.destinatario || "?"] || 0) + 1;
-                if (o.scadenza_consegna && (!g.scadenza || o.scadenza_consegna < g.scadenza)) g.scadenza = o.scadenza_consegna;
-                if (r.nota && r.nota.trim()) g.note.push(r.nota.trim());
-            }
-            const fInsieme = Object.values(gruppi)
-                .sort((a, b) => (a.i.catalogo === b.i.catalogo ? 0 : a.i.catalogo ? -1 : 1)
-                    || a.i.tipo.localeCompare(b.i.tipo, "it") || a.i.prodotto.localeCompare(b.i.prodotto, "it")
-                    || a.i.colore.localeCompare(b.i.colore, "it"))
-                .map(g => ({
-                    "Tipo": g.i.tipo,
-                    "Prodotto": g.i.prodotto,
-                    "Colore": g.i.colore,
-                    "Codice": g.i.codice,
-                    "Quanti": g.quanti,
-                    "Per chi": Object.entries(g.chi).map(([n, q]) => q > 1 ? `${n} (${q})` : n).join(", "),
-                    "Prima scadenza": data(g.scadenza),
-                    "Descrizione": g.note.join(" | ")
-                }));
+            // Foglio "Da fare insieme"
+            const fInsieme = gruppi.map(g => ({
+                "Tipo": g.i.tipo,
+                "Prodotto": g.i.prodotto,
+                "Colore": g.i.colore,
+                "Codice": g.i.codice,
+                "Quanti": g.quanti,
+                "Per chi": g.chi.map(x => x.quanti > 1 ? `${x.nome} (${x.quanti})` : x.nome).join(", "),
+                "Prima scadenza": data(g.scadenza),
+                "Descrizione": g.note.join(" | ")
+            }));
 
             const libro = XLSX.utils.book_new();
             const foglio = (righeFoglio, larghezze, nome) => {

@@ -993,3 +993,11 @@ img.foto-lavoro { cursor: zoom-in; }
 .prod-testa img,
 .colore-opz img { object-fit: contain; background: var(--surface-2); }
 .prod-testa img, .prod-testa .no-img { width: 72px; height: 72px; }
+
+/* Ordini: vista "Prodotti da fare" */
+.vista { display: contents; }
+.vista[hidden], .action-bar[hidden] { display: none; }
+.prod-testa.fissa { cursor: default; }
+.prod-titolo .nota { white-space: pre-line; overflow-wrap: anywhere; }
+.per-chi { display: flex; flex-wrap: wrap; gap: 6px; }
+.per-chi button { min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
